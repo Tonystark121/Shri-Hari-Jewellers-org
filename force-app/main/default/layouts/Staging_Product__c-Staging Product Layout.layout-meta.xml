@@ -280,6 +280,10 @@
                 <behavior>Edit</behavior>
                 <field>Processing_Status__c</field>
             </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>Processed_At__c</field>
+            </layoutItems>
         </layoutColumns>
         <layoutColumns>
             <layoutItems>

@@ -31,6 +31,16 @@
  *   201 {success, stagingCustomerId, stagingCustomerNumber, shopifyCustomerId, message}
  *   4xx/5xx {success:false, errorCode, message, field, httpStatus}
  *
+ * Several customers may be sent in one call (at most 100): as a JSON array of
+ * customers, or as {"customers": [...]}. Each customer of the list is checked and
+ * saved on its own; the answer lists every customer in the order sent:
+ *   201 / 207 / 400 {success, total, stored, failed, errorCode, message,
+ *        results: [{index, success, stagingCustomerId, stagingCustomerNumber,
+ *        shopifyCustomerId, message} or {index, success:false, shopifyCustomerId,
+ *        errorCode, message, field, httpStatus}]}
+ * 201 when every customer is stored, 207 when some are, 400 when none is.
+ * A single customer sent as one JSON object is answered exactly as before.
+ *
  * Authentication is handled by the platform (Shree Hari Website API External
  * Client App); the integration user needs access to this class and create
  * and read access on Staging_Customer__c and its fields.
@@ -41,6 +51,13 @@ global with sharing class ShreeHariCustomerRestResource {
     private static final String CONTENT_TYPE = 'application/json; charset=UTF-8';
     @TestVisible
     private static final String STATUS_NEW = 'New';
+    /** The most customers accepted in one call. */
+    @TestVisible
+    private static final Integer MAX_RECORDS = 100;
+    /** {"customers": [...]}: the key of a call that carries several customers. */
+    private static final String BULK_KEY = 'customers';
+    @TestVisible
+    private static final String RECORDS_REJECTED = 'RECORDS_REJECTED';
 
     private enum Kind { TEXT, NUM, BOOL, JSON_TEXT }
 
@@ -101,7 +118,14 @@ global with sharing class ShreeHariCustomerRestResource {
                 ? request.requestBody.toString()
                 : null;
 
-            Staging_Customer__c record = buildRecord(parse(body));
+            Object parsed = parseJson(body);
+            List<Object> customers = bulkOf(parsed);
+            if (customers != null) {
+                receiveCustomers(response, customers);
+                return;
+            }
+
+            Staging_Customer__c record = buildRecord(single(parsed));
             try {
                 insert record;
             } catch (DmlException e) {
@@ -134,26 +158,181 @@ global with sharing class ShreeHariCustomerRestResource {
     // Parsing
     // =====================================================================
 
-    private static Map<String, Object> parse(String body) {
+    /** The body as JSON. Whether it is one customer or a list is decided by bulkOf(). */
+    private static Object parseJson(String body) {
         if (String.isBlank(body)) {
             throw badRequest('INVALID_JSON', null, 'Request body is empty. Send one Shopify customer as a JSON object.');
         }
-        Object parsed;
         try {
-            parsed = JSON.deserializeUntyped(body);
+            return JSON.deserializeUntyped(body);
         } catch (Exception e) {
             throw badRequest('INVALID_JSON', null, 'Request body could not be parsed as JSON: ' + e.getMessage());
         }
-        if (!(parsed instanceof Map<String, Object>)) {
-            throw badRequest('INVALID_JSON', null, 'Request body must be one customer as a JSON object (one customer per call).');
-        }
-        Map<String, Object> customer = (Map<String, Object>) parsed;
+    }
 
-        // {"customer": {...}}, the Shopify Admin API / webhook wrapper
+    /**
+     * The customers of a call that carries several: a JSON array, or an object
+     * whose only key is "customers" holding an array. Null for any other body,
+     * which is then read as one customer.
+     */
+    private static List<Object> bulkOf(Object parsed) {
+        if (parsed instanceof List<Object>) {
+            return (List<Object>) parsed;
+        }
+        if (parsed instanceof Map<String, Object>) {
+            Map<String, Object> wrapper = (Map<String, Object>) parsed;
+            if (wrapper.size() == 1 && wrapper.get(BULK_KEY) instanceof List<Object>) {
+                return (List<Object>) wrapper.get(BULK_KEY);
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, Object> single(Object parsed) {
+        if (!(parsed instanceof Map<String, Object>)) {
+            throw badRequest(
+                'INVALID_JSON', null,
+                'Request body must be one customer as a JSON object, or several customers as a JSON array.'
+            );
+        }
+        return unwrapped((Map<String, Object>) parsed);
+    }
+
+    /** {"customer": {...}}, the Shopify Admin API / webhook wrapper, is unwrapped. */
+    private static Map<String, Object> unwrapped(Map<String, Object> customer) {
         if (customer.size() == 1 && customer.get('customer') instanceof Map<String, Object>) {
-            customer = (Map<String, Object>) customer.get('customer');
+            return (Map<String, Object>) customer.get('customer');
         }
         return customer;
+    }
+
+    /** One entry of a list of customers. */
+    private static Map<String, Object> entry(Object sent) {
+        if (!(sent instanceof Map<String, Object>)) {
+            throw badRequest('INVALID_JSON', null, 'Each entry of the list must be one customer as a JSON object.');
+        }
+        return unwrapped((Map<String, Object>) sent);
+    }
+
+    /** The id as sent, to name the customer in the result even when it is rejected. */
+    private static String sentId(Map<String, Object> customer) {
+        Object value = customer.get('id');
+        if (value == null || value instanceof Map<String, Object> || value instanceof List<Object>) {
+            return null;
+        }
+        return String.valueOf(value).left(255);
+    }
+
+    // =====================================================================
+    // Several customers in one call
+    // =====================================================================
+
+    /**
+     * Stores the customers of a list. Each customer is checked and saved on its
+     * own, exactly as a single customer is: a valid one is stored, a rejected
+     * one is reported with its position in the list (index, from 0), its id
+     * and the same errorCode, message and field a single call would get.
+     *
+     *   201 every customer stored
+     *   207 some stored, some rejected
+     *   400 none stored (500 when a rejection was a save failure)
+     *
+     * An empty list, or more than MAX_RECORDS customers, rejects the whole call.
+     */
+    private static void receiveCustomers(RestResponse response, List<Object> customers) {
+        if (customers.isEmpty()) {
+            throw badRequest('INVALID_JSON', null, 'The list of customers is empty. Send at least one customer.');
+        }
+        if (customers.size() > MAX_RECORDS) {
+            throw badRequest(
+                'TOO_MANY_RECORDS', null,
+                customers.size() + ' customers were sent in one call; at most ' + MAX_RECORDS + ' are accepted. Nothing was saved.'
+            );
+        }
+
+        // 1. Check every customer; nothing is saved yet
+        List<BulkResult> results = new List<BulkResult>();
+        List<Staging_Customer__c> records = new List<Staging_Customer__c>();
+        List<BulkResult> resultOfRecord = new List<BulkResult>();
+        for (Integer i = 0; i < customers.size(); i++) {
+            BulkResult result = new BulkResult();
+            result.index = i;
+            results.add(result);
+            try {
+                Map<String, Object> customer = entry(customers[i]);
+                result.shopifyCustomerId = sentId(customer);
+                records.add(buildRecord(customer));
+                resultOfRecord.add(result);
+            } catch (ApiException e) {
+                result.reject(e.errorCode, e.httpStatus, e.jsonField, e.getMessage());
+            }
+        }
+
+        // 2. Save the valid ones; one that cannot be saved does not stop the others
+        List<Database.SaveResult> saves;
+        try {
+            saves = Database.insert(records, false);
+        } catch (DmlException e) {
+            throw error('DML_EXCEPTION', 500, null, e.getDmlMessage(0));
+        }
+        Set<Id> savedIds = new Set<Id>();
+        for (Integer i = 0; i < saves.size(); i++) {
+            if (saves[i].isSuccess()) {
+                resultOfRecord[i].stagingCustomerId = saves[i].getId();
+                savedIds.add(saves[i].getId());
+            } else {
+                resultOfRecord[i].reject('DML_EXCEPTION', 500, null, saves[i].getErrors()[0].getMessage());
+            }
+        }
+
+        // 3. Answer for each customer, in the order sent
+        Map<Id, Staging_Customer__c> saved = new Map<Id, Staging_Customer__c>([
+            SELECT Id, Name, Id__c FROM Staging_Customer__c WHERE Id IN :savedIds WITH SYSTEM_MODE
+        ]);
+        for (BulkResult result : results) {
+            Staging_Customer__c row = saved.get(result.stagingCustomerId);
+            if (row != null) {
+                result.success = true;
+                result.stagingCustomerNumber = row.Name;
+                result.shopifyCustomerId = row.Id__c;
+                result.message = 'Customer received and stored as ' + row.Name + '.';
+            }
+        }
+        writeResults(response, results);
+    }
+
+    /** Counts the results, writes the response and logs a call that had rejections. */
+    private static void writeResults(RestResponse response, List<BulkResult> results) {
+        BulkResponse body = new BulkResponse();
+        body.total = results.size();
+        body.results = results;
+
+        Integer worstStatus = 400;
+        List<String> reasons = new List<String>();
+        for (BulkResult result : results) {
+            if (result.success) {
+                body.stored++;
+            } else {
+                body.failed++;
+                worstStatus = Math.max(worstStatus, result.httpStatus);
+                reasons.add('[' + result.index + '] ' + result.message);
+            }
+        }
+        body.success = body.failed == 0;
+        body.errorCode = body.failed == 0 ? null : RECORDS_REJECTED;
+        body.message = body.stored + ' of ' + body.total + ' customers stored.'
+            + (body.failed == 0 ? '' : ' ' + body.failed + ' rejected: see results.');
+
+        response.statusCode = body.failed == 0 ? 201 : (body.stored > 0 ? 207 : worstStatus);
+        response.responseBody = Blob.valueOf(JSON.serialize(body, true));
+
+        if (body.failed > 0) {
+            IntegrationLogService.logError(
+                IntegrationLogService.API_CUSTOMER, 'ShreeHariCustomerRestResource', 'receiveCustomer',
+                error(RECORDS_REJECTED, response.statusCode, null,
+                    body.failed + ' of ' + body.total + ' customers rejected. ' + String.join(reasons, ' | '))
+            );
+        }
     }
 
     // =====================================================================
@@ -347,6 +526,39 @@ global with sharing class ShreeHariCustomerRestResource {
         public String stagingCustomerNumber;
         public String shopifyCustomerId;
         public String message;
+    }
+
+    /** The answer to a call that carried several customers. */
+    public class BulkResponse {
+        public Boolean success;
+        public Integer total;
+        public Integer stored = 0;
+        public Integer failed = 0;
+        public String errorCode;
+        public String message;
+        public List<BulkResult> results;
+    }
+
+    /** One customer of the list: what a single call would have answered, with its position. */
+    public class BulkResult {
+        public Integer index;
+        public Boolean success = false;
+        public Id stagingCustomerId;
+        public String stagingCustomerNumber;
+        public String shopifyCustomerId;
+        public String errorCode;
+        public String message;
+        public String field;
+        public Integer httpStatus;
+
+        public void reject(String errorCode, Integer httpStatus, String jsonField, String message) {
+            this.success = false;
+            this.stagingCustomerId = null;
+            this.errorCode = errorCode;
+            this.httpStatus = httpStatus == null ? 500 : httpStatus;
+            this.field = jsonField;
+            this.message = message;
+        }
     }
 
     public class ApiException extends Exception {

@@ -427,9 +427,9 @@ private class ShreeHariCustomerRestResourceTest {
     }
 
     @IsTest
-    static void rejectsMoreThanOneCustomerPerCall() {
+    static void rejectsABodyThatIsNeitherAnObjectNorAList() {
         Test.startTest();
-        Map<String, Object> response = post('[{"id": "1"}, {"id": "2"}]');
+        Map<String, Object> response = post('"customer"');
         Test.stopTest();
         assertRejected(response, 'INVALID_JSON', null);
     }
@@ -538,5 +538,172 @@ private class ShreeHariCustomerRestResourceTest {
         Map<String, Object> response = post(JSON.serialize(withChange('note', 'x'.repeat(131100))));
         Test.stopTest();
         assertRejected(response, 'VALUE_TOO_LONG', ShreeHariCustomerRestResource.ADDITIONAL_PROPERTIES);
+    }
+
+    // =====================================================================
+    // Several customers in one call
+    // =====================================================================
+
+    private static Map<String, Object> resultAt(Map<String, Object> response, Integer index) {
+        return (Map<String, Object>) ((List<Object>) response.get('results'))[index];
+    }
+
+    private static String listOf(Integer count) {
+        List<Object> entries = new List<Object>();
+        for (Integer i = 1; i <= count; i++) {
+            entries.add(new Map<String, Object>{ 'id' => String.valueOf(i) });
+        }
+        return JSON.serialize(entries);
+    }
+
+    @IsTest
+    static void storesEveryCustomerOfAList() {
+        Test.startTest();
+        Map<String, Object> response = post('[{"id": "11"}, {"id": 12}, {"id": "13"}]');
+        Test.stopTest();
+
+        Assert.areEqual(201, response.get('__status'), 'Every customer stored: ' + response);
+        Assert.areEqual(true, response.get('success'));
+        Assert.areEqual(3, response.get('total'));
+        Assert.areEqual(3, response.get('stored'));
+        Assert.areEqual(0, response.get('failed'));
+        Assert.isFalse(response.containsKey('errorCode'), 'No error code when nothing is rejected');
+        Assert.areEqual('3 of 3 customers stored.', response.get('message'));
+        Assert.areEqual(3, ((List<Object>) response.get('results')).size());
+
+        Map<Id, Staging_Customer__c> stored = new Map<Id, Staging_Customer__c>([SELECT Id, Name, Id__c FROM Staging_Customer__c WITH SYSTEM_MODE]);
+        Assert.areEqual(3, stored.size(), 'One record per customer');
+        List<String> sent = new List<String>{ '11', '12', '13' };
+        for (Integer i = 0; i < 3; i++) {
+            Map<String, Object> result = resultAt(response, i);
+            Staging_Customer__c row = stored.get((Id) result.get('stagingCustomerId'));
+            Assert.areEqual(i, result.get('index'), 'Results are in the order sent');
+            Assert.areEqual(true, result.get('success'));
+            Assert.areEqual(sent[i], result.get('shopifyCustomerId'));
+            Assert.areEqual(sent[i], row.Id__c, 'The record of that customer');
+            Assert.areEqual(row.Name, result.get('stagingCustomerNumber'));
+            Assert.areEqual('Customer received and stored as ' + row.Name + '.', result.get('message'), 'The message of a single call');
+            Assert.isFalse(result.containsKey('errorCode'));
+        }
+        Assert.areEqual(0, [SELECT COUNT() FROM Integration_Log__c WITH SYSTEM_MODE], 'Nothing logged for a success');
+    }
+
+    @IsTest
+    static void acceptsTheCustomersWrapperAndWrappedEntries() {
+        Test.startTest();
+        Map<String, Object> response = post('{"customers": [{"customer": {"id": "21"}}, {"id": "22"}]}');
+        Test.stopTest();
+
+        Assert.areEqual(201, response.get('__status'), 'Both stored: ' + response);
+        Assert.areEqual(2, response.get('stored'));
+        Assert.areEqual('21', resultAt(response, 0).get('shopifyCustomerId'), 'The wrapped entry is unwrapped');
+        Assert.areEqual(2, [SELECT COUNT() FROM Staging_Customer__c WHERE Id__c IN ('21', '22') WITH SYSTEM_MODE]);
+    }
+
+    @IsTest
+    static void aListOfOneIsAnsweredAsAList() {
+        Test.startTest();
+        Map<String, Object> response = post('[{"id": "31"}]');
+        Test.stopTest();
+
+        Assert.areEqual(201, response.get('__status'), 'Stored: ' + response);
+        Assert.areEqual(1, response.get('total'));
+        Assert.isFalse(response.containsKey('stagingCustomerId'), 'The id is inside results');
+        Assert.isNotNull(resultAt(response, 0).get('stagingCustomerId'));
+    }
+
+    @IsTest
+    static void storesTheValidCustomersAndReportsTheRejected() {
+        Test.startTest();
+        Map<String, Object> response = post('[{"id": "41"}, {"id": "42", "orders_count": "many"}, {"email": "x"}, 5, {"id": "45"}]');
+        Test.stopTest();
+
+        Assert.areEqual(207, response.get('__status'), 'Some stored, some rejected: ' + response);
+        Assert.areEqual(false, response.get('success'));
+        Assert.areEqual(5, response.get('total'));
+        Assert.areEqual(2, response.get('stored'));
+        Assert.areEqual(3, response.get('failed'));
+        Assert.areEqual('RECORDS_REJECTED', response.get('errorCode'));
+        Assert.areEqual('2 of 5 customers stored. 3 rejected: see results.', response.get('message'));
+
+        Assert.areEqual(true, resultAt(response, 0).get('success'));
+        Assert.areEqual(true, resultAt(response, 4).get('success'));
+
+        Map<String, Object> badValue = resultAt(response, 1);
+        Assert.areEqual(1, badValue.get('index'));
+        Assert.areEqual(false, badValue.get('success'));
+        Assert.areEqual('42', badValue.get('shopifyCustomerId'), 'The rejected customer is named by its id');
+        Assert.areEqual('INVALID_NUMBER', badValue.get('errorCode'));
+        Assert.areEqual('orders_count', badValue.get('field'));
+        Assert.areEqual(400, badValue.get('httpStatus'));
+        Assert.isTrue(String.isNotBlank((String) badValue.get('message')));
+        Assert.isFalse(badValue.containsKey('stagingCustomerId'));
+
+        Map<String, Object> noId = resultAt(response, 2);
+        Assert.areEqual('MISSING_REQUIRED_FIELD', noId.get('errorCode'));
+        Assert.areEqual('id', noId.get('field'));
+        Assert.isFalse(noId.containsKey('shopifyCustomerId'));
+
+        Map<String, Object> notAnObject = resultAt(response, 3);
+        Assert.areEqual('INVALID_JSON', notAnObject.get('errorCode'));
+        Assert.areEqual(3, notAnObject.get('index'));
+
+        List<Staging_Customer__c> stored = [SELECT Id__c FROM Staging_Customer__c WITH SYSTEM_MODE ORDER BY Id__c];
+        Assert.areEqual(2, stored.size(), 'Only the valid customers are stored');
+        Assert.areEqual('41', stored[0].Id__c);
+        Assert.areEqual('45', stored[1].Id__c);
+
+        List<Integration_Log__c> logs = [
+            SELECT API_Name__c, Error_Code__c, Response_Code__c, Error_Log__c FROM Integration_Log__c WITH SYSTEM_MODE
+        ];
+        Assert.areEqual(1, logs.size(), 'One log for the call');
+        Assert.areEqual('Customer', logs[0].API_Name__c);
+        Assert.areEqual('RECORDS_REJECTED', logs[0].Error_Code__c);
+        Assert.areEqual(207, logs[0].Response_Code__c);
+        Assert.isTrue(logs[0].Error_Log__c.contains('3 of 5 customers rejected'), logs[0].Error_Log__c);
+    }
+
+    @IsTest
+    static void answersBadRequestWhenNoCustomerIsStored() {
+        Test.startTest();
+        Map<String, Object> response = post('[{"email": "x"}, {"id": "42", "orders_count": "many"}]');
+        Test.stopTest();
+
+        Assert.areEqual(400, response.get('__status'), 'None stored: ' + response);
+        Assert.areEqual(false, response.get('success'));
+        Assert.areEqual(0, response.get('stored'));
+        Assert.areEqual(2, response.get('failed'));
+        Assert.areEqual('RECORDS_REJECTED', response.get('errorCode'));
+        Assert.areEqual(0, [SELECT COUNT() FROM Staging_Customer__c WITH SYSTEM_MODE], 'Nothing should be saved');
+    }
+
+    @IsTest
+    static void rejectsAnEmptyList() {
+        Test.startTest();
+        Map<String, Object> plain = post('[]');
+        Map<String, Object> wrapped = post('{"customers": []}');
+        Test.stopTest();
+        assertRejected(plain, 'INVALID_JSON', null);
+        assertRejected(wrapped, 'INVALID_JSON', null);
+    }
+
+    @IsTest
+    static void acceptsTheMostCustomersOfOneCall() {
+        Test.startTest();
+        Map<String, Object> response = post(listOf(ShreeHariCustomerRestResource.MAX_RECORDS));
+        Test.stopTest();
+
+        Assert.areEqual(100, ShreeHariCustomerRestResource.MAX_RECORDS, 'The documented limit');
+        Assert.areEqual(201, response.get('__status'), 'All stored: ' + response);
+        Assert.areEqual(100, response.get('stored'));
+        Assert.areEqual(100, [SELECT COUNT() FROM Staging_Customer__c WITH SYSTEM_MODE]);
+    }
+
+    @IsTest
+    static void rejectsMoreThanTheMostCustomersOfOneCall() {
+        Test.startTest();
+        Map<String, Object> response = post(listOf(ShreeHariCustomerRestResource.MAX_RECORDS + 1));
+        Test.stopTest();
+        assertRejected(response, 'TOO_MANY_RECORDS', null);
     }
 }

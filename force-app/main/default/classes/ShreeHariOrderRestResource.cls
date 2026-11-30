@@ -39,6 +39,16 @@
  *   201 {success, stagingOrderId, stagingOrderNumber, shopifyOrderId, message}
  *   4xx/5xx {success:false, errorCode, message, field, httpStatus}
  *
+ * Several orders may be sent in one call (at most 100): as a JSON array of
+ * orders, or as {"orders": [...]}. Each order of the list is checked and
+ * saved on its own; the answer lists every order in the order sent:
+ *   201 / 207 / 400 {success, total, stored, failed, errorCode, message,
+ *        results: [{index, success, stagingOrderId, stagingOrderNumber,
+ *        shopifyOrderId, message} or {index, success:false, shopifyOrderId,
+ *        errorCode, message, field, httpStatus}]}
+ * 201 when every order is stored, 207 when some are, 400 when none is.
+ * A single order sent as one JSON object is answered exactly as before.
+ *
  * Authentication is handled by the platform (Shree Hari Website API External
  * Client App); the integration user gets its access from the Shree Hari Lead
  * API Access permission set.
@@ -49,6 +59,13 @@ global with sharing class ShreeHariOrderRestResource {
     private static final String CONTENT_TYPE = 'application/json; charset=UTF-8';
     @TestVisible
     private static final String STATUS_NEW = 'New';
+    /** The most orders accepted in one call. */
+    @TestVisible
+    private static final Integer MAX_RECORDS = 100;
+    /** {"orders": [...]}: the key of a call that carries several orders. */
+    private static final String BULK_KEY = 'orders';
+    @TestVisible
+    private static final String RECORDS_REJECTED = 'RECORDS_REJECTED';
 
     private enum Kind { TEXT, NUM, BOOL, DATE_TIME, PICKLIST, JSON_TEXT }
 
@@ -132,7 +149,14 @@ global with sharing class ShreeHariOrderRestResource {
                 ? request.requestBody.toString()
                 : null;
 
-            Staging_Order__c record = buildRecord(parse(body));
+            Object parsed = parseJson(body);
+            List<Object> orders = bulkOf(parsed);
+            if (orders != null) {
+                receiveOrders(response, orders);
+                return;
+            }
+
+            Staging_Order__c record = buildRecord(single(parsed));
             try {
                 insert record;
             } catch (DmlException e) {
@@ -165,26 +189,181 @@ global with sharing class ShreeHariOrderRestResource {
     // Parsing
     // =====================================================================
 
-    private static Map<String, Object> parse(String body) {
+    /** The body as JSON. Whether it is one order or a list is decided by bulkOf(). */
+    private static Object parseJson(String body) {
         if (String.isBlank(body)) {
             throw badRequest('INVALID_JSON', null, 'Request body is empty. Send one Shopify order as a JSON object.');
         }
-        Object parsed;
         try {
-            parsed = JSON.deserializeUntyped(body);
+            return JSON.deserializeUntyped(body);
         } catch (Exception e) {
             throw badRequest('INVALID_JSON', null, 'Request body could not be parsed as JSON: ' + e.getMessage());
         }
-        if (!(parsed instanceof Map<String, Object>)) {
-            throw badRequest('INVALID_JSON', null, 'Request body must be one order as a JSON object (one order per call).');
-        }
-        Map<String, Object> order = (Map<String, Object>) parsed;
+    }
 
-        // {"order": {...}}, the Shopify Admin API / webhook wrapper
+    /**
+     * The orders of a call that carries several: a JSON array, or an object
+     * whose only key is "orders" holding an array. Null for any other body,
+     * which is then read as one order.
+     */
+    private static List<Object> bulkOf(Object parsed) {
+        if (parsed instanceof List<Object>) {
+            return (List<Object>) parsed;
+        }
+        if (parsed instanceof Map<String, Object>) {
+            Map<String, Object> wrapper = (Map<String, Object>) parsed;
+            if (wrapper.size() == 1 && wrapper.get(BULK_KEY) instanceof List<Object>) {
+                return (List<Object>) wrapper.get(BULK_KEY);
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, Object> single(Object parsed) {
+        if (!(parsed instanceof Map<String, Object>)) {
+            throw badRequest(
+                'INVALID_JSON', null,
+                'Request body must be one order as a JSON object, or several orders as a JSON array.'
+            );
+        }
+        return unwrapped((Map<String, Object>) parsed);
+    }
+
+    /** {"order": {...}}, the Shopify Admin API / webhook wrapper, is unwrapped. */
+    private static Map<String, Object> unwrapped(Map<String, Object> order) {
         if (order.size() == 1 && order.get('order') instanceof Map<String, Object>) {
-            order = (Map<String, Object>) order.get('order');
+            return (Map<String, Object>) order.get('order');
         }
         return order;
+    }
+
+    /** One entry of a list of orders. */
+    private static Map<String, Object> entry(Object sent) {
+        if (!(sent instanceof Map<String, Object>)) {
+            throw badRequest('INVALID_JSON', null, 'Each entry of the list must be one order as a JSON object.');
+        }
+        return unwrapped((Map<String, Object>) sent);
+    }
+
+    /** The id as sent, to name the order in the result even when it is rejected. */
+    private static String sentId(Map<String, Object> order) {
+        Object value = order.get('id');
+        if (value == null || value instanceof Map<String, Object> || value instanceof List<Object>) {
+            return null;
+        }
+        return String.valueOf(value).left(255);
+    }
+
+    // =====================================================================
+    // Several orders in one call
+    // =====================================================================
+
+    /**
+     * Stores the orders of a list. Each order is checked and saved on its
+     * own, exactly as a single order is: a valid one is stored, a rejected
+     * one is reported with its position in the list (index, from 0), its id
+     * and the same errorCode, message and field a single call would get.
+     *
+     *   201 every order stored
+     *   207 some stored, some rejected
+     *   400 none stored (500 when a rejection was a save failure)
+     *
+     * An empty list, or more than MAX_RECORDS orders, rejects the whole call.
+     */
+    private static void receiveOrders(RestResponse response, List<Object> orders) {
+        if (orders.isEmpty()) {
+            throw badRequest('INVALID_JSON', null, 'The list of orders is empty. Send at least one order.');
+        }
+        if (orders.size() > MAX_RECORDS) {
+            throw badRequest(
+                'TOO_MANY_RECORDS', null,
+                orders.size() + ' orders were sent in one call; at most ' + MAX_RECORDS + ' are accepted. Nothing was saved.'
+            );
+        }
+
+        // 1. Check every order; nothing is saved yet
+        List<BulkResult> results = new List<BulkResult>();
+        List<Staging_Order__c> records = new List<Staging_Order__c>();
+        List<BulkResult> resultOfRecord = new List<BulkResult>();
+        for (Integer i = 0; i < orders.size(); i++) {
+            BulkResult result = new BulkResult();
+            result.index = i;
+            results.add(result);
+            try {
+                Map<String, Object> order = entry(orders[i]);
+                result.shopifyOrderId = sentId(order);
+                records.add(buildRecord(order));
+                resultOfRecord.add(result);
+            } catch (ApiException e) {
+                result.reject(e.errorCode, e.httpStatus, e.jsonField, e.getMessage());
+            }
+        }
+
+        // 2. Save the valid ones; one that cannot be saved does not stop the others
+        List<Database.SaveResult> saves;
+        try {
+            saves = Database.insert(records, false);
+        } catch (DmlException e) {
+            throw error('DML_EXCEPTION', 500, null, e.getDmlMessage(0));
+        }
+        Set<Id> savedIds = new Set<Id>();
+        for (Integer i = 0; i < saves.size(); i++) {
+            if (saves[i].isSuccess()) {
+                resultOfRecord[i].stagingOrderId = saves[i].getId();
+                savedIds.add(saves[i].getId());
+            } else {
+                resultOfRecord[i].reject('DML_EXCEPTION', 500, null, saves[i].getErrors()[0].getMessage());
+            }
+        }
+
+        // 3. Answer for each order, in the order sent
+        Map<Id, Staging_Order__c> saved = new Map<Id, Staging_Order__c>([
+            SELECT Id, Name, Id__c FROM Staging_Order__c WHERE Id IN :savedIds WITH SYSTEM_MODE
+        ]);
+        for (BulkResult result : results) {
+            Staging_Order__c row = saved.get(result.stagingOrderId);
+            if (row != null) {
+                result.success = true;
+                result.stagingOrderNumber = row.Name;
+                result.shopifyOrderId = row.Id__c;
+                result.message = 'Order received and stored as ' + row.Name + '.';
+            }
+        }
+        writeResults(response, results);
+    }
+
+    /** Counts the results, writes the response and logs a call that had rejections. */
+    private static void writeResults(RestResponse response, List<BulkResult> results) {
+        BulkResponse body = new BulkResponse();
+        body.total = results.size();
+        body.results = results;
+
+        Integer worstStatus = 400;
+        List<String> reasons = new List<String>();
+        for (BulkResult result : results) {
+            if (result.success) {
+                body.stored++;
+            } else {
+                body.failed++;
+                worstStatus = Math.max(worstStatus, result.httpStatus);
+                reasons.add('[' + result.index + '] ' + result.message);
+            }
+        }
+        body.success = body.failed == 0;
+        body.errorCode = body.failed == 0 ? null : RECORDS_REJECTED;
+        body.message = body.stored + ' of ' + body.total + ' orders stored.'
+            + (body.failed == 0 ? '' : ' ' + body.failed + ' rejected: see results.');
+
+        response.statusCode = body.failed == 0 ? 201 : (body.stored > 0 ? 207 : worstStatus);
+        response.responseBody = Blob.valueOf(JSON.serialize(body, true));
+
+        if (body.failed > 0) {
+            IntegrationLogService.logError(
+                IntegrationLogService.API_ORDER, 'ShreeHariOrderRestResource', 'receiveOrder',
+                error(RECORDS_REJECTED, response.statusCode, null,
+                    body.failed + ' of ' + body.total + ' orders rejected. ' + String.join(reasons, ' | '))
+            );
+        }
     }
 
     // =====================================================================
@@ -455,6 +634,39 @@ global with sharing class ShreeHariOrderRestResource {
         public String stagingOrderNumber;
         public String shopifyOrderId;
         public String message;
+    }
+
+    /** The answer to a call that carried several orders. */
+    public class BulkResponse {
+        public Boolean success;
+        public Integer total;
+        public Integer stored = 0;
+        public Integer failed = 0;
+        public String errorCode;
+        public String message;
+        public List<BulkResult> results;
+    }
+
+    /** One order of the list: what a single call would have answered, with its position. */
+    public class BulkResult {
+        public Integer index;
+        public Boolean success = false;
+        public Id stagingOrderId;
+        public String stagingOrderNumber;
+        public String shopifyOrderId;
+        public String errorCode;
+        public String message;
+        public String field;
+        public Integer httpStatus;
+
+        public void reject(String errorCode, Integer httpStatus, String jsonField, String message) {
+            this.success = false;
+            this.stagingOrderId = null;
+            this.errorCode = errorCode;
+            this.httpStatus = httpStatus == null ? 500 : httpStatus;
+            this.field = jsonField;
+            this.message = message;
+        }
     }
 
     public class ApiException extends Exception {

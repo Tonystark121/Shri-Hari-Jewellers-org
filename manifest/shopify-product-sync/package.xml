@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>ShopifyProductSyncBatch</members>
+        <members>ShopifyProductSyncBatchTest</members>
+        <name>ApexClass</name>
+    </types>
+    <types>
+        <members>Product2.Barcode__c</members>
+        <members>Product2.Collections__c</members>
+        <members>Product2.Compare_At_Price__c</members>
+        <members>Product2.Handle__c</members>
+        <members>Product2.Length__c</members>
+        <members>Product2.Net_Weight__c</members>
+        <members>Product2.Purity__c</members>
+        <members>Product2.Shopify_Product_Id__c</members>
+        <members>Product2.Shopify_Product_Title__c</members>
+        <members>Product2.Shopify_Product_Type__c</members>
+        <members>Product2.Shopify_Tags__c</members>
+        <members>Product2.Shopify_Updated_At__c</members>
+        <members>Product2.Shopify_Variant_Id__c</members>
+        <members>Product2.Size__c</members>
+        <members>Product2.Variant_Options__c</members>
+        <members>Product2.Vendor__c</members>
+        <members>Product2.Weight_Unit__c</members>
+        <members>Product2.Weight__c</members>
+        <members>Staging_Product__c.Processed_At__c</members>
+        <members>Staging_Product_Variant__c.Salesforce_Product__c</members>
+        <name>CustomField</name>
+    </types>
+    <types>
+        <members>Staging_Product__c-Staging Product Layout</members>
+        <members>Staging_Product_Variant__c-Staging Product Variant Layout</members>
+        <name>Layout</name>
+    </types>
+    <version>67.0</version>
+</Package>

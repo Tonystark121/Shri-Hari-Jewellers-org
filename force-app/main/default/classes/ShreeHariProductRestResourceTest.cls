@@ -646,9 +646,9 @@ private class ShreeHariProductRestResourceTest {
     }
 
     @IsTest
-    static void rejectsMoreThanOneProductPerCall() {
+    static void rejectsABodyThatIsNeitherAnObjectNorAList() {
         Test.startTest();
-        Map<String, Object> response = post('[{"id": "1"}, {"id": "2"}]');
+        Map<String, Object> response = post('"product"');
         Test.stopTest();
         assertRejected(response, 'INVALID_JSON', null);
     }
@@ -812,5 +812,289 @@ private class ShreeHariProductRestResourceTest {
         Map<String, Object> response = post(JSON.serialize(withChange('title', 'a'.repeat(256))));
         Test.stopTest();
         assertRejected(response, 'VALUE_TOO_LONG', 'title');
+    }
+
+    // =====================================================================
+    // Several products in one call
+    // =====================================================================
+
+    private static Map<String, Object> resultAt(Map<String, Object> response, Integer index) {
+        return (Map<String, Object>) ((List<Object>) response.get('results'))[index];
+    }
+
+    private static String listOf(Integer count) {
+        List<Object> entries = new List<Object>();
+        for (Integer i = 1; i <= count; i++) {
+            entries.add(new Map<String, Object>{ 'id' => String.valueOf(i) });
+        }
+        return JSON.serialize(entries);
+    }
+
+    @IsTest
+    static void storesEveryProductOfAList() {
+        Test.startTest();
+        Map<String, Object> response = post('[{"id": "11"}, {"id": 12}, {"id": "13"}]');
+        Test.stopTest();
+
+        Assert.areEqual(201, response.get('__status'), 'Every product stored: ' + response);
+        Assert.areEqual(true, response.get('success'));
+        Assert.areEqual(3, response.get('total'));
+        Assert.areEqual(3, response.get('stored'));
+        Assert.areEqual(0, response.get('failed'));
+        Assert.isFalse(response.containsKey('errorCode'), 'No error code when nothing is rejected');
+        Assert.areEqual('3 of 3 products stored.', response.get('message'));
+        Assert.areEqual(3, ((List<Object>) response.get('results')).size());
+
+        Map<Id, Staging_Product__c> stored = new Map<Id, Staging_Product__c>([SELECT Id, Name, Shopify_Id__c FROM Staging_Product__c WITH SYSTEM_MODE]);
+        Assert.areEqual(3, stored.size(), 'One record per product');
+        List<String> sent = new List<String>{ '11', '12', '13' };
+        for (Integer i = 0; i < 3; i++) {
+            Map<String, Object> result = resultAt(response, i);
+            Staging_Product__c row = stored.get((Id) result.get('stagingProductId'));
+            Assert.areEqual(i, result.get('index'), 'Results are in the order sent');
+            Assert.areEqual(true, result.get('success'));
+            Assert.areEqual(sent[i], result.get('shopifyProductId'));
+            Assert.areEqual(sent[i], row.Shopify_Id__c, 'The record of that product');
+            Assert.areEqual(row.Name, result.get('stagingProductNumber'));
+            Assert.areEqual('Product received and stored as ' + row.Name + ' with 0 variants.', result.get('message'), 'The message of a single call');
+            Assert.isFalse(result.containsKey('errorCode'));
+        }
+        Assert.areEqual(0, [SELECT COUNT() FROM Integration_Log__c WITH SYSTEM_MODE], 'Nothing logged for a success');
+    }
+
+    @IsTest
+    static void acceptsTheProductsWrapperAndWrappedEntries() {
+        Test.startTest();
+        Map<String, Object> response = post('{"products": [{"product": {"id": "21"}}, {"id": "22"}]}');
+        Test.stopTest();
+
+        Assert.areEqual(201, response.get('__status'), 'Both stored: ' + response);
+        Assert.areEqual(2, response.get('stored'));
+        Assert.areEqual('21', resultAt(response, 0).get('shopifyProductId'), 'The wrapped entry is unwrapped');
+        Assert.areEqual(2, [SELECT COUNT() FROM Staging_Product__c WHERE Shopify_Id__c IN ('21', '22') WITH SYSTEM_MODE]);
+    }
+
+    @IsTest
+    static void aListOfOneIsAnsweredAsAList() {
+        Test.startTest();
+        Map<String, Object> response = post('[{"id": "31"}]');
+        Test.stopTest();
+
+        Assert.areEqual(201, response.get('__status'), 'Stored: ' + response);
+        Assert.areEqual(1, response.get('total'));
+        Assert.isFalse(response.containsKey('stagingProductId'), 'The id is inside results');
+        Assert.isNotNull(resultAt(response, 0).get('stagingProductId'));
+    }
+
+    @IsTest
+    static void storesTheValidProductsAndReportsTheRejected() {
+        Test.startTest();
+        Map<String, Object> response = post('[{"id": "41"}, {"id": "42", "price": "costly"}, {"title": "x"}, 5, {"id": "45"}]');
+        Test.stopTest();
+
+        Assert.areEqual(207, response.get('__status'), 'Some stored, some rejected: ' + response);
+        Assert.areEqual(false, response.get('success'));
+        Assert.areEqual(5, response.get('total'));
+        Assert.areEqual(2, response.get('stored'));
+        Assert.areEqual(3, response.get('failed'));
+        Assert.areEqual('RECORDS_REJECTED', response.get('errorCode'));
+        Assert.areEqual('2 of 5 products stored. 3 rejected: see results.', response.get('message'));
+
+        Assert.areEqual(true, resultAt(response, 0).get('success'));
+        Assert.areEqual(true, resultAt(response, 4).get('success'));
+
+        Map<String, Object> badValue = resultAt(response, 1);
+        Assert.areEqual(1, badValue.get('index'));
+        Assert.areEqual(false, badValue.get('success'));
+        Assert.areEqual('42', badValue.get('shopifyProductId'), 'The rejected product is named by its id');
+        Assert.areEqual('INVALID_NUMBER', badValue.get('errorCode'));
+        Assert.areEqual('price', badValue.get('field'));
+        Assert.areEqual(400, badValue.get('httpStatus'));
+        Assert.isTrue(String.isNotBlank((String) badValue.get('message')));
+        Assert.isFalse(badValue.containsKey('stagingProductId'));
+
+        Map<String, Object> noId = resultAt(response, 2);
+        Assert.areEqual('MISSING_REQUIRED_FIELD', noId.get('errorCode'));
+        Assert.areEqual('id', noId.get('field'));
+        Assert.isFalse(noId.containsKey('shopifyProductId'));
+
+        Map<String, Object> notAnObject = resultAt(response, 3);
+        Assert.areEqual('INVALID_JSON', notAnObject.get('errorCode'));
+        Assert.areEqual(3, notAnObject.get('index'));
+
+        List<Staging_Product__c> stored = [SELECT Shopify_Id__c FROM Staging_Product__c WITH SYSTEM_MODE ORDER BY Shopify_Id__c];
+        Assert.areEqual(2, stored.size(), 'Only the valid products are stored');
+        Assert.areEqual('41', stored[0].Shopify_Id__c);
+        Assert.areEqual('45', stored[1].Shopify_Id__c);
+
+        List<Integration_Log__c> logs = [
+            SELECT API_Name__c, Error_Code__c, Response_Code__c, Error_Log__c FROM Integration_Log__c WITH SYSTEM_MODE
+        ];
+        Assert.areEqual(1, logs.size(), 'One log for the call');
+        Assert.areEqual('Product', logs[0].API_Name__c);
+        Assert.areEqual('RECORDS_REJECTED', logs[0].Error_Code__c);
+        Assert.areEqual(207, logs[0].Response_Code__c);
+        Assert.isTrue(logs[0].Error_Log__c.contains('3 of 5 products rejected'), logs[0].Error_Log__c);
+    }
+
+    @IsTest
+    static void answersBadRequestWhenNoProductIsStored() {
+        Test.startTest();
+        Map<String, Object> response = post('[{"title": "x"}, {"id": "42", "price": "costly"}]');
+        Test.stopTest();
+
+        Assert.areEqual(400, response.get('__status'), 'None stored: ' + response);
+        Assert.areEqual(false, response.get('success'));
+        Assert.areEqual(0, response.get('stored'));
+        Assert.areEqual(2, response.get('failed'));
+        Assert.areEqual('RECORDS_REJECTED', response.get('errorCode'));
+        Assert.areEqual(0, [SELECT COUNT() FROM Staging_Product__c WITH SYSTEM_MODE], 'Nothing should be saved');
+    }
+
+    @IsTest
+    static void rejectsAnEmptyList() {
+        Test.startTest();
+        Map<String, Object> plain = post('[]');
+        Map<String, Object> wrapped = post('{"products": []}');
+        Test.stopTest();
+        assertRejected(plain, 'INVALID_JSON', null);
+        assertRejected(wrapped, 'INVALID_JSON', null);
+    }
+
+    @IsTest
+    static void acceptsTheMostProductsOfOneCall() {
+        Test.startTest();
+        Map<String, Object> response = post(listOf(ShreeHariProductRestResource.MAX_RECORDS));
+        Test.stopTest();
+
+        Assert.areEqual(100, ShreeHariProductRestResource.MAX_RECORDS, 'The documented limit');
+        Assert.areEqual(201, response.get('__status'), 'All stored: ' + response);
+        Assert.areEqual(100, response.get('stored'));
+        Assert.areEqual(100, [SELECT COUNT() FROM Staging_Product__c WITH SYSTEM_MODE]);
+    }
+
+    @IsTest
+    static void rejectsMoreThanTheMostProductsOfOneCall() {
+        Test.startTest();
+        Map<String, Object> response = post(listOf(ShreeHariProductRestResource.MAX_RECORDS + 1));
+        Test.stopTest();
+        assertRejected(response, 'TOO_MANY_RECORDS', null);
+    }
+
+    private static Map<String, Object> smallProduct(String id, List<String> variantIds) {
+        List<Object> variants = new List<Object>();
+        for (String variantId : variantIds) {
+            variants.add(new Map<String, Object>{ 'id' => variantId, 'sku' => 'SKU-' + variantId });
+        }
+        return new Map<String, Object>{ 'id' => id, 'title' => 'Product ' + id, 'variants' => variants };
+    }
+
+    private static Map<String, Integer> variantCountByProduct() {
+        Map<String, Integer> counts = new Map<String, Integer>();
+        for (Staging_Product__c row : [
+            SELECT Shopify_Id__c, (SELECT Id FROM Staging_Product_Variants__r) FROM Staging_Product__c WITH SYSTEM_MODE
+        ]) {
+            counts.put(row.Shopify_Id__c, row.Staging_Product_Variants__r.size());
+        }
+        return counts;
+    }
+
+    @IsTest
+    static void storesEachProductOfAListWithItsVariants() {
+        List<Object> products = new List<Object>{
+            smallProduct('51', new List<String>{ '511', '512' }),
+            smallProduct('52', new List<String>()),
+            smallProduct('53', new List<String>{ '531' })
+        };
+
+        Test.startTest();
+        Map<String, Object> response = post(JSON.serialize(products));
+        Test.stopTest();
+
+        Assert.areEqual(201, response.get('__status'), 'All stored: ' + response);
+        Assert.areEqual(2, resultAt(response, 0).get('variantCount'));
+        Assert.areEqual(0, resultAt(response, 1).get('variantCount'));
+        Assert.areEqual(1, resultAt(response, 2).get('variantCount'));
+        Assert.isTrue(((String) resultAt(response, 0).get('message')).endsWith('with 2 variants.'));
+        Assert.isTrue(((String) resultAt(response, 2).get('message')).endsWith('with 1 variant.'));
+        Assert.areEqual(new Map<String, Integer>{ '51' => 2, '52' => 0, '53' => 1 }, variantCountByProduct(),
+            'Each variant is under its own product');
+    }
+
+    @IsTest
+    static void aRejectedVariantRejectsOnlyItsProduct() {
+        Map<String, Object> bad = smallProduct('62', new List<String>{ '621', '622' });
+        ((Map<String, Object>) ((List<Object>) bad.get('variants'))[1]).put('price', 'costly');
+        List<Object> products = new List<Object>{ smallProduct('61', new List<String>{ '611' }), bad };
+
+        Test.startTest();
+        Map<String, Object> response = post(JSON.serialize(products));
+        Test.stopTest();
+
+        Assert.areEqual(207, response.get('__status'), 'One stored, one rejected: ' + response);
+        Assert.areEqual('INVALID_NUMBER', resultAt(response, 1).get('errorCode'));
+        Assert.areEqual('variants[1].price', resultAt(response, 1).get('field'));
+        Assert.areEqual('62', resultAt(response, 1).get('shopifyProductId'));
+        Assert.areEqual(new Map<String, Integer>{ '61' => 1 }, variantCountByProduct(),
+            'Neither the rejected product nor any of its variants is stored');
+    }
+
+    @IsTest
+    static void aVariantThatCannotBeSavedLeavesNothingOfItsProduct() {
+        ShreeHariProductRestResource.failVariantForTest = '722';
+        List<Object> products = new List<Object>{
+            smallProduct('71', new List<String>{ '711' }),
+            smallProduct('72', new List<String>{ '721', '722', '723' }),
+            smallProduct('73', new List<String>())
+        };
+
+        Test.startTest();
+        Map<String, Object> response = post(JSON.serialize(products));
+        Test.stopTest();
+
+        Assert.areEqual(207, response.get('__status'), 'Two stored, one rejected: ' + response);
+        Assert.areEqual(2, response.get('stored'));
+        Assert.areEqual(true, resultAt(response, 0).get('success'));
+        Assert.areEqual(true, resultAt(response, 2).get('success'));
+        Map<String, Object> failed = resultAt(response, 1);
+        Assert.areEqual(false, failed.get('success'));
+        Assert.areEqual('DML_EXCEPTION', failed.get('errorCode'));
+        Assert.areEqual(500, failed.get('httpStatus'));
+        Assert.isFalse(failed.containsKey('stagingProductId'));
+        Assert.areEqual(new Map<String, Integer>{ '71' => 1, '73' => 0 }, variantCountByProduct(),
+            'The failed product and its other variants are not left behind; the others are stored once');
+
+        Staging_Product__c first = [SELECT Id, Name FROM Staging_Product__c WHERE Shopify_Id__c = '71' WITH SYSTEM_MODE];
+        Assert.areEqual(first.Id, (Id) resultAt(response, 0).get('stagingProductId'), 'The answer names the record that was kept');
+        Assert.areEqual(first.Name, resultAt(response, 0).get('stagingProductNumber'));
+    }
+
+    @IsTest
+    static void answersServerErrorWhenNoProductCouldBeSaved() {
+        ShreeHariProductRestResource.failVariantForTest = '811';
+
+        Test.startTest();
+        Map<String, Object> response = post(JSON.serialize(new List<Object>{ smallProduct('81', new List<String>{ '811' }) }));
+        Test.stopTest();
+
+        Assert.areEqual(500, response.get('__status'), 'A save failure, not a bad request: ' + response);
+        Assert.areEqual(0, response.get('stored'));
+        Assert.areEqual(0, [SELECT COUNT() FROM Staging_Product__c WITH SYSTEM_MODE]);
+        Assert.areEqual(0, [SELECT COUNT() FROM Staging_Product_Variant__c WITH SYSTEM_MODE]);
+    }
+
+    @IsTest
+    static void rejectsACallWithMoreRecordsThanCanBeSaved() {
+        ShreeHariProductRestResource.maxRows = 3;
+        List<Object> products = new List<Object>{
+            smallProduct('91', new List<String>{ '911' }), smallProduct('92', new List<String>{ '921' })
+        };
+
+        Test.startTest();
+        Map<String, Object> response = post(JSON.serialize(products));
+        Test.stopTest();
+
+        assertRejected(response, 'TOO_MANY_RECORDS', null);
+        Assert.isTrue(((String) response.get('message')).contains('4 products and variants together'), (String) response.get('message'));
     }
 }

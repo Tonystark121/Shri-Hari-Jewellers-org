@@ -1,0 +1,78 @@
+[
+  {
+    "id": 8412036579459,
+    "title": "22K Gold Kundan Necklace",
+    "handle": "22k-gold-kundan-necklace",
+    "vendor": "Shree Hari Jewellers",
+    "type": "Necklace",
+    "price": 12500000,
+    "available": true,
+    "variants_count": 2,
+    "tags": [
+      "kundan",
+      "bridal"
+    ],
+    "variants": [
+      {
+        "id": 45120398417025,
+        "title": "22K / 16 inch",
+        "sku": "NK-KUN-22K-16",
+        "price": 12500000,
+        "inventory_quantity": 3
+      },
+      {
+        "id": 45120398417026,
+        "title": "22K / 18 inch",
+        "sku": "NK-KUN-22K-18",
+        "price": 13800000,
+        "inventory_quantity": 1
+      }
+    ]
+  },
+  {
+    "id": 8412036579460,
+    "title": "Gold Coin 10 g (24K)",
+    "handle": "gold-coin-10g-24k",
+    "vendor": "Shree Hari Jewellers",
+    "type": "Coin",
+    "price": 7340000,
+    "available": true,
+    "variants_count": 1,
+    "tags": [
+      "coin",
+      "24k"
+    ],
+    "variants": [
+      {
+        "id": 45120398417030,
+        "title": "Default Title",
+        "sku": "CON-24K-10G",
+        "price": 7340000,
+        "inventory_quantity": 12
+      }
+    ]
+  },
+  {
+    "id": 8412036579461,
+    "title": "Silver Pooja Thali Set",
+    "handle": "silver-pooja-thali-set",
+    "vendor": "Shree Hari Jewellers",
+    "type": "Silverware",
+    "price": 2540000,
+    "available": true,
+    "variants_count": 1,
+    "tags": [
+      "silver",
+      "pooja"
+    ],
+    "variants": [
+      {
+        "id": 45120398417031,
+        "title": "Default Title",
+        "sku": "SLV-PJT-01",
+        "price": 2540000,
+        "inventory_quantity": 5
+      }
+    ]
+  }
+]

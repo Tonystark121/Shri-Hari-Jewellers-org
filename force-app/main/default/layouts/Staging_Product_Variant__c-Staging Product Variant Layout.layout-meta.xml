@@ -28,6 +28,10 @@
                 <field>SKU__c</field>
             </layoutItems>
             <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>Salesforce_Product__c</field>
+            </layoutItems>
+            <layoutItems>
                 <behavior>Edit</behavior>
                 <field>Barcode__c</field>
             </layoutItems>

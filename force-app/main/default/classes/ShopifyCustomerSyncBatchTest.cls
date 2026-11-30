@@ -1,0 +1,682 @@
+/**
+ * Tests for ShopifyCustomerSyncBatch: one test per scenario in
+ * docs/Shopify_Customer_To_Account_Contact.md.
+ *
+ * Staging records are created the way the customer API stores them, the
+ * batch's work is run on the records waiting, and the Accounts, Contacts and
+ * staging results are checked.
+ */
+@IsTest
+private class ShopifyCustomerSyncBatchTest {
+
+    private static final String ADDRESS_HOME = '{"id":1,"name":"Ananya Sharma","address1":"12/1 Lake View Road","address2":"Flat 4B",'
+        + '"city":"Kolkata","province":"West Bengal","province_code":"WB","country":{"name":"India","iso_code":"IN"},'
+        + '"country_code":"IN","zip":"700029"}';
+    private static final String ADDRESS_OFFICE = '{"id":2,"address1":"Godrej Waterside, Tower 2","address2":"Sector V, Salt Lake",'
+        + '"city":"Kolkata","province_code":"WB","country_code":"IN","zip":"700091"}';
+
+    // =====================================================================
+    // Helpers
+    // =====================================================================
+
+    private static Staging_Customer__c staged(String shopifyId, String firstName, String lastName, String email, String phone) {
+        return new Staging_Customer__c(
+            Id__c = shopifyId, First_Name__c = firstName, Last_Name__c = lastName, Email__c = email, Phone__c = phone,
+            Processing_Status__c = 'New'
+        );
+    }
+
+    private static Staging_Customer__c send(Staging_Customer__c row) {
+        insert as system row;
+        return row;
+    }
+
+    /** Processes every staging record that is waiting, as one batch execution does. */
+    private static void process() {
+        List<Staging_Customer__c> waiting = (List<Staging_Customer__c>) Database.query(
+            ShopifyCustomerSyncBatch.pendingQuery(), AccessLevel.SYSTEM_MODE
+        );
+        new ShopifyCustomerSyncBatch().execute((Database.BatchableContext) null, waiting);
+    }
+
+    private static Staging_Customer__c result(Id rowId) {
+        return [
+            SELECT Processing_Status__c, Processing_Error__c, Account__c, Contact__c, Processed_At__c
+            FROM Staging_Customer__c WHERE Id = :rowId WITH SYSTEM_MODE
+        ];
+    }
+
+    private static void save(SObject record) {
+        Database.DMLOptions options = new Database.DMLOptions();
+        options.DuplicateRuleHeader.allowSave = true;
+        Database.insert(new List<SObject>{ record }, options, AccessLevel.SYSTEM_MODE);
+    }
+
+    private static Account existingAccount(String name, String businessType, String phone, String email) {
+        Account record = new Account(Name = name, Business_Type__c = businessType, Phone = phone, Email__c = email);
+        save(record);
+        return record;
+    }
+
+    private static Contact existingContact(Id accountId, String firstName, String lastName, String phone, String email) {
+        Contact record = new Contact(
+            AccountId = accountId, FirstName = firstName, LastName = lastName, Phone = phone, Email = email
+        );
+        save(record);
+        return record;
+    }
+
+    private static List<Contact> contacts() {
+        return [
+            SELECT Id, AccountId, FirstName, LastName, Email, Phone, LeadSource, Birthdate, Anniversary_Date__c,
+                   Shopify_Customer_Id__c, Shopify_Tags__c, MailingStreet, MailingCity, MailingPostalCode,
+                   MailingStateCode, MailingCountryCode, OtherStreet, OwnerId
+            FROM Contact WITH SYSTEM_MODE ORDER BY CreatedDate, Id
+        ];
+    }
+
+    private static Account account(Id accountId) {
+        return [
+            SELECT Id, Name, Business_Type__c, AccountSource, Phone, Email__c, Email_Opt_In__c, OwnerId,
+                   BillingStreet, BillingCity, BillingPostalCode, BillingStateCode, BillingCountryCode,
+                   ShippingStreet, ShippingPostalCode, Date_of_Birth__c, Anniversary_Date__c,
+                   Primary_Store__c, Shopify_Preferred_Store__c
+            FROM Account WHERE Id = :accountId WITH SYSTEM_MODE
+        ];
+    }
+
+    private static Integer accountCount() {
+        return [SELECT COUNT() FROM Account WITH SYSTEM_MODE];
+    }
+
+    // =====================================================================
+    // New customer
+    // =====================================================================
+
+    @IsTest
+    static void newCustomerBecomesAccountAndContact() {
+        Store_Location__c store = new Store_Location__c(Name = 'Kolkata - Gariahat', Store_Code__c = 'TGAR01');
+        insert as system store;
+
+        Staging_Customer__c row = staged('7364019208385', 'Ananya', 'Sharma', 'ananya.sharma@example.com', '+919830012345');
+        row.Accepts_Marketing__c = true;
+        row.Orders_Count__c = 0;
+        row.Default_Address__c = ADDRESS_HOME;
+        row.Addresses__c = '[' + ADDRESS_HOME + ',' + ADDRESS_OFFICE + ']';
+        row.Metafields__c = '{"custom":{"date_of_birth":"1992-08-25","anniversary_date":{"type":"date","value":"2018-02-14"},'
+            + '"preferred_store":"kolkata - gariahat"}}';
+        row.Tags__c = '["bridal","newsletter","vip"]';
+        send(row);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.isNull(done.Processing_Error__c);
+        Assert.isNotNull(done.Processed_At__c);
+
+        Account created = account(done.Account__c);
+        Assert.areEqual('Sharma Family (Ananya)', created.Name);
+        Assert.areEqual('B2C', created.Business_Type__c);
+        Assert.areEqual('Shopify', created.AccountSource);
+        Assert.areEqual('+919830012345', created.Phone, 'Phone is saved as sent');
+        Assert.areEqual('ananya.sharma@example.com', created.Email__c);
+        Assert.isTrue(created.Email_Opt_In__c);
+        Assert.areEqual(ShopifyCustomerSyncBatch.defaultOwnerId(), created.OwnerId, 'Owned by ShreeHari Admin');
+        Assert.areEqual(created.OwnerId, [SELECT OwnerId FROM Contact WHERE AccountId = :created.Id WITH SYSTEM_MODE].OwnerId);
+        Assert.areEqual('12/1 Lake View Road, Flat 4B', created.BillingStreet);
+        Assert.areEqual('Kolkata', created.BillingCity);
+        Assert.areEqual('700029', created.BillingPostalCode);
+        Assert.areEqual('WB', created.BillingStateCode);
+        Assert.areEqual('IN', created.BillingCountryCode);
+        Assert.areEqual('Godrej Waterside, Tower 2, Sector V, Salt Lake', created.ShippingStreet, 'Second address is Shipping');
+        Assert.areEqual(Date.newInstance(1992, 8, 25), created.Date_of_Birth__c);
+        Assert.areEqual(Date.newInstance(2018, 2, 14), created.Anniversary_Date__c);
+        Assert.areEqual('kolkata - gariahat', created.Shopify_Preferred_Store__c);
+        Assert.areEqual(store.Id, created.Primary_Store__c, 'Store Location with the same name');
+
+        List<Contact> people = contacts();
+        Assert.areEqual(1, people.size());
+        Assert.areEqual(done.Contact__c, people[0].Id);
+        Assert.areEqual(created.Id, people[0].AccountId);
+        Assert.areEqual('Ananya', people[0].FirstName);
+        Assert.areEqual('Sharma', people[0].LastName);
+        Assert.areEqual('ananya.sharma@example.com', people[0].Email);
+        Assert.areEqual('+919830012345', people[0].Phone);
+        Assert.areEqual('Shopify', people[0].LeadSource);
+        Assert.areEqual('7364019208385', people[0].Shopify_Customer_Id__c);
+        Assert.areEqual('bridal, newsletter, vip', people[0].Shopify_Tags__c);
+        Assert.areEqual(Date.newInstance(1992, 8, 25), people[0].Birthdate);
+        Assert.areEqual(Date.newInstance(2018, 2, 14), people[0].Anniversary_Date__c);
+        Assert.areEqual('12/1 Lake View Road, Flat 4B', people[0].MailingStreet);
+        Assert.areEqual('WB', people[0].MailingStateCode);
+        Assert.areEqual('Godrej Waterside, Tower 2, Sector V, Salt Lake', people[0].OtherStreet);
+    }
+
+    @IsTest
+    static void oneAddressIsBillingAndShipping() {
+        Staging_Customer__c row = staged('101', 'Meera', 'Das', 'meera.das@example.com', null);
+        row.Default_Address__c = ADDRESS_HOME;
+        send(row);
+
+        process();
+
+        Account created = account(result(row.Id).Account__c);
+        Assert.areEqual('12/1 Lake View Road, Flat 4B', created.BillingStreet);
+        Assert.areEqual(created.BillingStreet, created.ShippingStreet);
+        Assert.isNull(contacts()[0].OtherStreet, 'No second address');
+    }
+
+    @IsTest
+    static void noPhoneAndNoEmailFails() {
+        Staging_Customer__c row = send(staged('102', 'Rakesh', 'Agarwal', null, null));
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Failed', done.Processing_Status__c);
+        Assert.isTrue(done.Processing_Error__c.startsWith('No phone and no email'), 'Error: ' + done.Processing_Error__c);
+        Assert.isNull(done.Account__c);
+        Assert.areEqual(0, accountCount());
+        Assert.areEqual(0, contacts().size());
+    }
+
+    @IsTest
+    static void missingNamesFallBack() {
+        Staging_Customer__c onlyFirst = send(staged('103', 'Madhu', null, 'madhu@example.com', null));
+        Staging_Customer__c fromPhone = send(staged('105', null, null, 'x105@example.com', '+919998347899'));
+        Staging_Customer__c emailOnly = send(staged('104', null, null, 'suresh.iyer@example.com', null));
+        Staging_Customer__c nameProperty = staged('106', null, null, 'x106@example.com', null);
+        nameProperty.Name__c = 'Tanvi Das';
+        nameProperty.Default_Address__c = '{"id":1,"name":"Tanvi Das","address1":"12/1 Lake View Road","city":"Kolkata",'
+            + '"province_code":"WB","country_code":"IN","zip":"700029"}';
+        send(nameProperty);
+
+        process();
+
+        Map<String, Contact> byShopifyId = new Map<String, Contact>();
+        for (Contact person : contacts()) {
+            byShopifyId.put(person.Shopify_Customer_Id__c, person);
+        }
+        Assert.areEqual('Madhu', byShopifyId.get('103').LastName, 'A first name alone is the Last Name');
+        Assert.isNull(byShopifyId.get('103').FirstName);
+        Assert.areEqual('+919998347899', byShopifyId.get('105').LastName, 'No names: the phone number');
+        Assert.areEqual('Processed', result(onlyFirst.Id).Processing_Status__c);
+        Assert.areEqual('Processed', result(fromPhone.Id).Processing_Status__c);
+
+        // No names and no phone: neither the email nor the name property nor the address name is used.
+        for (Staging_Customer__c row : new List<Staging_Customer__c>{ emailOnly, nameProperty }) {
+            Staging_Customer__c done = result(row.Id);
+            Assert.areEqual('Failed', done.Processing_Status__c);
+            Assert.isTrue(done.Processing_Error__c.startsWith('No first name, no last name and no phone'), done.Processing_Error__c);
+            Assert.isNull(done.Account__c);
+        }
+        Assert.isFalse(byShopifyId.containsKey('104'));
+        Assert.isFalse(byShopifyId.containsKey('106'));
+    }
+
+    @IsTest
+    static void b2bCustomerIsNamedAfterTheCompany() {
+        Staging_Customer__c business = staged('107', 'Rakesh', 'Agarwal', 'rakesh@agarwaljewels.example.com', null);
+        business.B2B__c = true;
+        business.Current_Company__c = '{"id":55,"name":"Agarwal Jewels"}';
+        send(business);
+        Staging_Customer__c noCompany = staged('108', 'Vikram', 'Sen', 'vikram@example.com', null);
+        noCompany.B2B__c = true;
+        send(noCompany);
+
+        process();
+
+        Account company = account(result(business.Id).Account__c);
+        Assert.areEqual('Agarwal Jewels', company.Name);
+        Assert.areEqual('B2B', company.Business_Type__c);
+
+        Staging_Customer__c done = result(noCompany.Id);
+        Account named = account(done.Account__c);
+        Assert.areEqual('Vikram Sen', named.Name, 'Marked B2B without a company: the person\'s name is the company');
+        Assert.areEqual('B2B', named.Business_Type__c);
+    }
+
+    @IsTest
+    static void phoneIsNormalizedBeforeMatching() {
+        Assert.areEqual('9830055555', ShopifyCustomerSyncBatch.matchForm('+919830055555'));
+        Assert.areEqual('9830055555', ShopifyCustomerSyncBatch.matchForm('09830055555'));
+        Assert.areEqual('9830055555', ShopifyCustomerSyncBatch.matchForm('+91 (0) 98300-55555'));
+        Assert.areEqual('9830055555', ShopifyCustomerSyncBatch.matchForm('0091 98300 55555'));
+        Assert.areEqual('9830055555', ShopifyCustomerSyncBatch.matchForm('98300 55555 (M)'));
+        Assert.areEqual('9198300555', ShopifyCustomerSyncBatch.matchForm('9198300555'), 'Ten digits are kept, even starting with 91');
+        Assert.isNull(ShopifyCustomerSyncBatch.matchForm('+14155550123'), 'A foreign number has no 10-digit form');
+        Assert.isNull(ShopifyCustomerSyncBatch.matchForm('9830055555 / 9830055556'), 'Two numbers in one field');
+        Assert.isNull(ShopifyCustomerSyncBatch.matchForm('  '));
+
+        Account known = existingAccount('Bose Family (Ira)', 'B2C', '9830055555', null);
+        Contact ira = new Contact(AccountId = known.Id, FirstName = 'Ira', LastName = 'Bose', Phone = '9830055555');
+        save(ira);
+
+        Staging_Customer__c row = send(staged('120', 'Ira', 'Bose', 'ira.bose@example.com', '+91 (0) 98300-55555'));
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.areEqual(known.Id, done.Account__c, 'Matched on the normalized phone');
+        Assert.areEqual(ira.Id, done.Contact__c, 'The same person, not a new Contact');
+        Assert.areEqual(1, [SELECT COUNT() FROM Account WITH SYSTEM_MODE]);
+    }
+
+    @IsTest
+    static void whatSalesforceCannotStoreIsLeftOut() {
+        Staging_Customer__c row = staged('109', 'John', 'Miller', 'john.miller@example.com', '+14155550123');
+        row.Default_Address__c = '{"address1":"1 High Street","city":"Kolkata","province_code":"ZZ","country_code":"IN","zip":"700001"}';
+        row.Metafields__c = '{"custom":{"date_of_birth":"25/08/1992"}}';
+        row.Tags__c = 'vip, newsletter';
+        send(row);
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+
+        Account created = account(done.Account__c);
+        Assert.areEqual('+14155550123', created.Phone, 'Saved as sent');
+        Assert.areEqual('1 High Street', created.BillingStreet);
+        Assert.areEqual('IN', created.BillingCountryCode);
+        Assert.isNull(created.BillingStateCode);
+        Assert.isNull(created.Date_of_Birth__c);
+        Assert.areEqual('vip, newsletter', contacts()[0].Shopify_Tags__c, 'Tags sent as text are kept');
+    }
+
+    @IsTest
+    static void unknownCountryDropsStateAndCountry() {
+        Staging_Customer__c row = staged('110', 'Ira', 'Bose', 'ira.bose@example.com', null);
+        row.Default_Address__c = '{"address1":"5 Park Lane","city":"Atlantis","province":"West Bengal","country":"Nowhere Land","zip":"1"}';
+        send(row);
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Account created = account(done.Account__c);
+        Assert.areEqual('5 Park Lane', created.BillingStreet);
+        Assert.isNull(created.BillingCountryCode);
+        Assert.isNull(created.BillingStateCode);
+    }
+
+    @IsTest
+    static void stateAndCountryAreFoundByName() {
+        Staging_Customer__c row = staged('111', 'Lata', 'Rao', 'lata.rao@example.com', null);
+        row.Default_Address__c = '{"address1":"9 MG Road","city":"Kolkata","province":"West Bengal","country":"India","zip":"700001"}';
+        send(row);
+
+        process();
+
+        Account created = account(result(row.Id).Account__c);
+        Assert.areEqual('IN', created.BillingCountryCode);
+        Assert.areEqual('WB', created.BillingStateCode);
+    }
+
+    @IsTest
+    static void openLeadIsLeftAlone() {
+        Lead open = new Lead(FirstName = 'Asha', LastName = 'Mehta', Phone = '9830011111');
+        insert as system open;
+        Staging_Customer__c row = send(staged('112', 'Asha', 'Mehta', null, '+919830011111'));
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.isNotNull(done.Account__c);
+        Lead after = [SELECT IsConverted, Status FROM Lead WHERE Id = :open.Id WITH SYSTEM_MODE];
+        Assert.isFalse(after.IsConverted, 'The Lead is not converted');
+    }
+
+    // =====================================================================
+    // The same Shopify customer again
+    // =====================================================================
+
+    @IsTest
+    static void sameCustomerAgainUpdatesTheContactOnly() {
+        Staging_Customer__c first = staged('201', 'Ananya', 'Sharma', 'ananya@example.com', '+919830012345');
+        first.Accepts_Marketing__c = true;
+        first.Default_Address__c = ADDRESS_HOME;
+        send(first);
+        process();
+        Id accountId = result(first.Id).Account__c;
+
+        Staging_Customer__c second = staged('gid://shopify/Customer/201', 'Ananya', 'Roy', 'ananya.roy@example.com', '+919830099999');
+        second.Accepts_Marketing__c = false;
+        second.Default_Address__c = ADDRESS_OFFICE;
+        second.Tags__c = '["vip"]';
+        send(second);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Customer__c done = result(second.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.areEqual(accountId, done.Account__c);
+
+        List<Contact> people = contacts();
+        Assert.areEqual(1, people.size(), 'No second Contact');
+        Assert.areEqual('Roy', people[0].LastName);
+        Assert.areEqual('ananya.roy@example.com', people[0].Email);
+        Assert.areEqual('+919830099999', people[0].Phone);
+        Assert.areEqual('Godrej Waterside, Tower 2, Sector V, Salt Lake', people[0].MailingStreet);
+        Assert.areEqual('vip', people[0].Shopify_Tags__c);
+        Assert.areEqual('201', people[0].Shopify_Customer_Id__c);
+
+        Account kept = account(accountId);
+        Assert.areEqual(1, accountCount());
+        Assert.areEqual('Sharma Family (Ananya)', kept.Name, 'Account name is not changed');
+        Assert.areEqual('+919830012345', kept.Phone, 'Account phone is not overwritten');
+        Assert.areEqual('ananya@example.com', kept.Email__c, 'Account email is not overwritten');
+        Assert.areEqual('12/1 Lake View Road, Flat 4B', kept.BillingStreet, 'Account address is not overwritten');
+        Assert.isFalse(kept.Email_Opt_In__c, 'The latest Shopify value wins');
+    }
+
+    @IsTest
+    static void twoRecordsForOneCustomerInOneRun() {
+        send(staged('202', 'Rakesh', 'Agarwal', 'rakesh@example.com', '+919007712345'));
+        send(staged('202', 'Rakesh', 'Agarwal', 'rakesh.new@example.com', '+919007712345'));
+
+        process();
+
+        List<Contact> people = contacts();
+        Assert.areEqual(1, people.size());
+        Assert.areEqual(1, accountCount());
+        Assert.areEqual('rakesh.new@example.com', people[0].Email, 'The newer record is applied last');
+        Assert.areEqual(2, [SELECT COUNT() FROM Staging_Customer__c WHERE Processing_Status__c = 'Processed' WITH SYSTEM_MODE]);
+    }
+
+    @IsTest
+    static void changedPhoneOfAnotherCustomerIsNotTaken() {
+        send(staged('203', 'Ananya', 'Sharma', 'ananya@example.com', '+919830012345'));
+        process();
+        Account other = existingAccount('Mehta Family (Asha)', 'B2C', '9830077777', 'asha@example.com');
+
+        Staging_Customer__c change = send(staged('203', 'Ananya', 'Sharma', 'asha@example.com', '+919830077777'));
+        process();
+
+        Staging_Customer__c done = result(change.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Contact person = [SELECT Phone, Email FROM Contact WHERE Shopify_Customer_Id__c = '203' WITH SYSTEM_MODE];
+        Assert.areEqual('+919830012345', person.Phone);
+        Assert.areEqual('ananya@example.com', person.Email);
+    }
+
+    // =====================================================================
+    // Existing customer found by phone or email
+    // =====================================================================
+
+    @IsTest
+    static void samePersonIsLinkedAndBlanksFilled() {
+        Account family = existingAccount('Sharma Family (Ananya)', 'B2C', '9830012345', null);
+        Contact person = existingContact(family.Id, 'Ananya', 'Sharma', '98300 12345', null);
+
+        Staging_Customer__c row = staged('301', 'ananya', 'SHARMA', 'ananya@example.com', '+919830012345');
+        row.Accepts_Marketing__c = true;
+        row.Default_Address__c = ADDRESS_HOME;
+        row.Metafields__c = '{"custom":{"date_of_birth":"1992-08-25"}}';
+        send(row);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.areEqual(family.Id, done.Account__c);
+        Assert.areEqual(person.Id, done.Contact__c);
+
+        List<Contact> people = contacts();
+        Assert.areEqual(1, people.size(), 'The store Contact is the same person');
+        Assert.areEqual('301', people[0].Shopify_Customer_Id__c);
+        Assert.areEqual('Ananya', people[0].FirstName, 'Existing name is kept');
+        Assert.areEqual('98300 12345', people[0].Phone, 'Existing phone is kept');
+        Assert.areEqual('ananya@example.com', people[0].Email, 'Blank email is filled');
+        Assert.areEqual('12/1 Lake View Road, Flat 4B', people[0].MailingStreet);
+        Assert.areEqual(Date.newInstance(1992, 8, 25), people[0].Birthdate);
+
+        Account after = account(family.Id);
+        Assert.areEqual('Sharma Family (Ananya)', after.Name);
+        Assert.areEqual('9830012345', after.Phone, 'Existing phone is kept');
+        Assert.areEqual('ananya@example.com', after.Email__c, 'Blank email is filled');
+        Assert.areEqual('12/1 Lake View Road, Flat 4B', after.BillingStreet);
+        Assert.isTrue(after.Email_Opt_In__c);
+        Assert.areNotEqual('Shopify', after.AccountSource, 'Source of an existing Account is not changed');
+    }
+
+    @IsTest
+    static void familyMemberWithTheSamePhoneBecomesANewContact() {
+        Account family = existingAccount('Sharma Family (Ananya)', 'B2C', '9830012345', null);
+        existingContact(family.Id, 'Ananya', 'Sharma', '9830012345', 'ananya@example.com');
+
+        Staging_Customer__c row = send(staged('302', 'Rohit', 'Sharma', 'rohit@example.com', '+919830012345'));
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.areEqual(family.Id, done.Account__c);
+        List<Contact> people = contacts();
+        Assert.areEqual(2, people.size());
+        Assert.areEqual(1, accountCount());
+        Contact added = [SELECT AccountId, FirstName FROM Contact WHERE Shopify_Customer_Id__c = '302' WITH SYSTEM_MODE];
+        Assert.areEqual(family.Id, added.AccountId);
+        Assert.areEqual(done.Contact__c, added.Id);
+        Assert.areEqual('Sharma Family (Ananya, Rohit)', account(family.Id).Name, 'The member is added to the name');
+    }
+
+    @IsTest
+    static void sameNameButAnotherEmailIsAnotherPerson() {
+        Account family = existingAccount('Sharma Family (Ananya)', 'B2C', '9830012345', null);
+        existingContact(family.Id, 'Ananya', 'Sharma', '9830012345', 'first@example.com');
+
+        send(staged('303', 'Ananya', 'Sharma', 'second@example.com', '+919830012345'));
+        process();
+
+        Assert.areEqual(2, contacts().size(), 'A different email is a different person');
+    }
+
+    @IsTest
+    static void b2cCustomerOnABusinessAccountKeepsItsName() {
+        Account business = existingAccount('Agarwal Jewels', 'B2B', '9007712345', null);
+
+        Staging_Customer__c row = send(staged('304', 'Rakesh', 'Agarwal', null, '+919007712345'));
+        process();
+
+        Assert.areEqual(business.Id, result(row.Id).Account__c);
+        Assert.areEqual('Agarwal Jewels', account(business.Id).Name);
+        Assert.areEqual(1, contacts().size(), 'A Contact is created under the Account');
+    }
+
+    @IsTest
+    static void twoMatchingAccountsFailWithBothNamed() {
+        Account byPhone = existingAccount('Sharma Family (Ananya)', 'B2C', '9830012345', null);
+        Account byEmail = existingAccount('Mehta Family (Asha)', 'B2C', null, 'shared@example.com');
+
+        Staging_Customer__c row = send(staged('305', 'Ananya', 'Sharma', 'shared@example.com', '+919830012345'));
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Failed', done.Processing_Status__c);
+        Assert.isTrue(done.Processing_Error__c.startsWith('More than one Account matches'), 'Error: ' + done.Processing_Error__c);
+        Assert.isTrue(done.Processing_Error__c.contains('Sharma Family (Ananya)'), 'Error: ' + done.Processing_Error__c);
+        Assert.isTrue(done.Processing_Error__c.contains('Mehta Family (Asha)'), 'Error: ' + done.Processing_Error__c);
+        Assert.isTrue(done.Processing_Error__c.contains(byPhone.Id), 'Error: ' + done.Processing_Error__c);
+        Assert.isTrue(done.Processing_Error__c.contains(byEmail.Id), 'Error: ' + done.Processing_Error__c);
+        Assert.isNull(done.Account__c);
+        Assert.areEqual(0, contacts().size(), 'Nothing is created');
+        Assert.areEqual(2, accountCount());
+    }
+
+    @IsTest
+    static void failedRecordIsProcessedAgainOnceSetBackToNew() {
+        Staging_Customer__c row = send(staged('306', 'Rakesh', 'Agarwal', null, null));
+        process();
+        Assert.areEqual('Failed', result(row.Id).Processing_Status__c);
+
+        update as system new Staging_Customer__c(Id = row.Id, Email__c = 'rakesh@example.com', Processing_Status__c = 'New');
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.isNull(done.Processing_Error__c, 'The old reason is cleared');
+    }
+
+    // =====================================================================
+    // A Contact that has no Account
+    // =====================================================================
+
+    @IsTest
+    static void contactWithoutAccountGetsAnAccount() {
+        Contact loose = existingContact(null, 'Suresh', 'Iyer', null, 'suresh@example.com');
+
+        Staging_Customer__c row = send(staged('401', 'Suresh', 'Iyer', 'suresh@example.com', '+919998347899'));
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.areEqual(loose.Id, done.Contact__c);
+        List<Contact> people = contacts();
+        Assert.areEqual(1, people.size());
+        Assert.areEqual(done.Account__c, people[0].AccountId, 'The Contact is moved under the new Account');
+        Assert.areEqual('401', people[0].Shopify_Customer_Id__c);
+        Assert.areEqual('+919998347899', people[0].Phone, 'Blank phone is filled');
+        Assert.areEqual('Iyer Family (Suresh)', account(done.Account__c).Name);
+    }
+
+    @IsTest
+    static void contactWithoutAccountWhoIsSomeoneElse() {
+        Contact loose = existingContact(null, 'Kamala', 'Iyer', '9998347899', null);
+
+        Staging_Customer__c row = send(staged('402', 'Suresh', 'Iyer', null, '+919998347899'));
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.areNotEqual(loose.Id, done.Contact__c);
+        List<Contact> people = contacts();
+        Assert.areEqual(2, people.size());
+        Assert.areEqual(done.Account__c, people[0].AccountId);
+        Assert.areEqual(done.Account__c, people[1].AccountId);
+        Assert.areEqual('Iyer Family (Suresh, Kamala)', account(done.Account__c).Name);
+    }
+
+    @IsTest
+    static void phoneAndEmailOnDifferentContactsWithoutAccountFail() {
+        existingContact(null, 'Kamala', 'Iyer', '9998347899', null);
+        existingContact(null, 'Suresh', 'Iyer', null, 'suresh@example.com');
+
+        Staging_Customer__c row = send(staged('403', 'Suresh', 'Iyer', 'suresh@example.com', '+919998347899'));
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Failed', done.Processing_Status__c);
+        Assert.isTrue(done.Processing_Error__c.contains('different Contacts that have no Account'), done.Processing_Error__c);
+        Assert.isTrue(done.Processing_Error__c.contains('Kamala Iyer'), done.Processing_Error__c);
+        Assert.areEqual(0, accountCount(), 'Nothing is created');
+    }
+
+    @IsTest
+    static void valueSalesforceRefusesFailsTheRecordAndLeavesNothingBehind() {
+        Staging_Customer__c row = send(staged('404', 'Bad', 'Email', 'not-an-email', '+919998347800'));
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Failed', done.Processing_Status__c);
+        Assert.isTrue(done.Processing_Error__c.contains('could not be created'), done.Processing_Error__c);
+        Assert.areEqual(0, accountCount());
+        Assert.areEqual(0, contacts().size());
+    }
+
+    @IsTest
+    static void linkedContactWithoutAccountGetsOne() {
+        Contact loose = new Contact(LastName = 'Bose', FirstName = 'Ira', Shopify_Customer_Id__c = '405');
+        save(loose);
+
+        Staging_Customer__c row = staged('405', 'Ira', 'Bose', 'ira@example.com', null);
+        row.Default_Address__c = ADDRESS_HOME;
+        row.Addresses__c = '[' + ADDRESS_HOME + ',' + ADDRESS_OFFICE + ']';
+        row.Metafields__c = '{"custom":{"date_of_birth":"1990-01-02","anniversary_date":"2015-03-04"}}';
+        send(row);
+
+        process();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.areEqual(loose.Id, done.Contact__c);
+        Contact after = contacts()[0];
+        Assert.areEqual(done.Account__c, after.AccountId);
+        Assert.areEqual(Date.newInstance(1990, 1, 2), after.Birthdate);
+        Assert.areEqual(Date.newInstance(2015, 3, 4), after.Anniversary_Date__c);
+        Assert.areEqual('Godrej Waterside, Tower 2, Sector V, Salt Lake', after.OtherStreet);
+        Assert.areEqual('Bose Family (Ira)', account(done.Account__c).Name);
+    }
+
+    // =====================================================================
+    // Batch and schedule
+    // =====================================================================
+
+    @IsTest
+    static void batchProcessesWaitingRecords() {
+        Staging_Customer__c waiting = send(staged('501', 'Meera', 'Das', 'meera@example.com', null));
+        Staging_Customer__c alreadyDone = staged('502', 'Old', 'Record', 'old@example.com', null);
+        alreadyDone.Processing_Status__c = 'Processed';
+        send(alreadyDone);
+
+        Test.startTest();
+        Id jobId = ShopifyCustomerSyncBatch.run();
+        Test.stopTest();
+
+        Assert.isNotNull(jobId);
+        Assert.areEqual('Processed', result(waiting.Id).Processing_Status__c);
+        Assert.areEqual(1, contacts().size(), 'Only the record that was New is processed');
+    }
+
+    @IsTest
+    static void scheduledRunStartsTheBatch() {
+        Staging_Customer__c waiting = send(staged('503', 'Meera', 'Das', 'meera@example.com', null));
+
+        Test.startTest();
+        new ShopifyCustomerSyncBatch().execute((SchedulableContext) null);
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(waiting.Id).Processing_Status__c);
+    }
+
+    @IsTest
+    static void scheduleEvery15MinutesCreatesFourJobs() {
+        Test.startTest();
+        ShopifyCustomerSyncBatch.scheduleEvery15Minutes();
+        Test.stopTest();
+
+        Assert.areEqual(4, [
+            SELECT COUNT() FROM CronTrigger WHERE CronJobDetail.Name LIKE 'Shopify Customer Sync :%' WITH SYSTEM_MODE
+        ]);
+    }
+
+    @IsTest
+    static void ownerIsTheShreeHariAdminUser() {
+        List<User> admins = [
+            SELECT Id FROM User WHERE Name = :ShopifyCustomerSyncBatch.OWNER_NAME AND IsActive = TRUE
+            WITH SYSTEM_MODE ORDER BY CreatedDate LIMIT 1
+        ];
+        Id expected = admins.isEmpty() ? UserInfo.getUserId() : admins[0].Id;
+        Assert.areEqual(expected, ShopifyCustomerSyncBatch.defaultOwnerId());
+    }
+
+    @IsTest
+    static void shopifyIdForms() {
+        Assert.areEqual('999', ShopifyCustomerSyncBatch.shopifyIdOf('gid://shopify/Customer/999'));
+        Assert.areEqual('999', ShopifyCustomerSyncBatch.shopifyIdOf(' 999 '));
+        Assert.isNull(ShopifyCustomerSyncBatch.shopifyIdOf(' '));
+    }
+}

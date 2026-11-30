@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Shopify_Product_Title__c</fullName>
+    <description>The Shopify product title without the variant part. Use it to group the variants of one design.</description>
+    <externalId>false</externalId>
+    <inlineHelpText>Shopify product.title</inlineHelpText>
+    <label>Shopify Product Title</label>
+    <length>255</length>
+    <required>false</required>
+    <trackHistory>false</trackHistory>
+    <type>Text</type>
+    <unique>false</unique>
+</CustomField>

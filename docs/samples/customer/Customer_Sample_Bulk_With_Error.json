@@ -1,0 +1,30 @@
+[
+  {
+    "id": 7364019208396,
+    "first_name": "Ira",
+    "last_name": "Bose",
+    "name": "Ira Bose",
+    "email": "ira.bose@example.com",
+    "phone": "+919830055555",
+    "accepts_marketing": false,
+    "orders_count": 0,
+    "total_spent": 0,
+    "tags": [
+      "walk-in"
+    ]
+  },
+  {
+    "id": 7364019208397,
+    "first_name": "Vikram",
+    "last_name": "Sen",
+    "name": "Vikram Sen",
+    "email": "vikram.sen@example.com",
+    "phone": "+919830066666",
+    "accepts_marketing": false,
+    "orders_count": "many",
+    "total_spent": 0,
+    "tags": [
+      "walk-in"
+    ]
+  }
+]

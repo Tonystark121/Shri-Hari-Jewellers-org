@@ -1,0 +1,55 @@
+[
+  {
+    "id": 8412036579468,
+    "title": "22K Gold Chain 20 inch",
+    "handle": "22k-gold-chain-20-inch",
+    "vendor": "Shree Hari Jewellers",
+    "type": "Chain",
+    "price": 15410000,
+    "available": true,
+    "variants_count": 1,
+    "tags": [
+      "chain",
+      "22k"
+    ],
+    "variants": [
+      {
+        "id": 45120398417040,
+        "title": "20 inch",
+        "sku": "CHN-22K-20",
+        "price": 15410000,
+        "inventory_quantity": 2
+      }
+    ]
+  },
+  {
+    "id": 8412036579469,
+    "title": "Polki Choker Set",
+    "handle": "polki-choker-set",
+    "vendor": "Shree Hari Jewellers",
+    "type": "Necklace",
+    "price": 30700000,
+    "available": true,
+    "variants_count": 2,
+    "tags": [
+      "polki",
+      "bridal"
+    ],
+    "variants": [
+      {
+        "id": 45120398417041,
+        "title": "Choker only",
+        "sku": "NKS-PLK-CHK-02",
+        "price": 30700000,
+        "inventory_quantity": 1
+      },
+      {
+        "id": 45120398417042,
+        "title": "With earrings",
+        "sku": "NKS-PLK-CHK-03",
+        "price": "costly",
+        "inventory_quantity": 1
+      }
+    ]
+  }
+]

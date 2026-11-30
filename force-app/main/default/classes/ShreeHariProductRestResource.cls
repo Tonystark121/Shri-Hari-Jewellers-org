@@ -36,6 +36,17 @@
  *        variantCount, message}
  *   4xx/5xx {success:false, errorCode, message, field, httpStatus}
  *
+ * Several products may be sent in one call (at most 100): as a JSON array of
+ * products, or as {"products": [...]}. Each product of the list is checked and
+ * saved on its own; the answer lists every product in the order sent:
+ *   201 / 207 / 400 {success, total, stored, failed, errorCode, message,
+ *        results: [{index, success, stagingProductId, stagingProductNumber,
+ *        shopifyProductId, variantCount, message} or {index, success:false, shopifyProductId,
+ *        errorCode, message, field, httpStatus}]}
+ * 201 when every product is stored, 207 when some are, 400 when none is.
+ * A single product sent as one JSON object is answered exactly as before.
+ * A product is stored with all of its variants or not at all, also in a list.
+ *
  * Authentication is handled by the platform (Shree Hari Website API External
  * Client App); the integration user gets its access from the Shree Hari Lead
  * API Access permission set.
@@ -46,6 +57,23 @@ global with sharing class ShreeHariProductRestResource {
     private static final String CONTENT_TYPE = 'application/json; charset=UTF-8';
     @TestVisible
     private static final String STATUS_NEW = 'New';
+    /** The most products accepted in one call. */
+    @TestVisible
+    private static final Integer MAX_RECORDS = 100;
+    /** {"products": [...]}: the key of a call that carries several products. */
+    private static final String BULK_KEY = 'products';
+    @TestVisible
+    private static final String RECORDS_REJECTED = 'RECORDS_REJECTED';
+    /**
+     * The most records (products and variants together) saved by one call.
+     * Salesforce allows 10,000 rows per call; the rest is kept free for the
+     * integration log.
+     */
+    @TestVisible
+    private static Integer maxRows = 9900;
+    /** Test only: the variant with this id cannot be saved. */
+    @TestVisible
+    private static String failVariantForTest;
     @TestVisible
     private static final String VARIANTS = 'variants';
 
@@ -185,7 +213,14 @@ global with sharing class ShreeHariProductRestResource {
                 ? request.requestBody.toString()
                 : null;
 
-            Map<String, Object> product = parse(body);
+            Object parsed = parseJson(body);
+            List<Object> products = bulkOf(parsed);
+            if (products != null) {
+                receiveProducts(response, products);
+                return;
+            }
+
+            Map<String, Object> product = single(parsed);
             // Every value is checked before anything is saved
             Staging_Product__c record = buildRecord(product);
             List<Staging_Product_Variant__c> variantRecords = buildVariants(product);
@@ -230,26 +265,262 @@ global with sharing class ShreeHariProductRestResource {
     // Parsing
     // =====================================================================
 
-    private static Map<String, Object> parse(String body) {
+    /** The body as JSON. Whether it is one product or a list is decided by bulkOf(). */
+    private static Object parseJson(String body) {
         if (String.isBlank(body)) {
             throw badRequest('INVALID_JSON', null, 'Request body is empty. Send one Shopify product as a JSON object.');
         }
-        Object parsed;
         try {
-            parsed = JSON.deserializeUntyped(body);
+            return JSON.deserializeUntyped(body);
         } catch (Exception e) {
             throw badRequest('INVALID_JSON', null, 'Request body could not be parsed as JSON: ' + e.getMessage());
         }
-        if (!(parsed instanceof Map<String, Object>)) {
-            throw badRequest('INVALID_JSON', null, 'Request body must be one product as a JSON object (one product per call).');
-        }
-        Map<String, Object> product = (Map<String, Object>) parsed;
+    }
 
-        // {"product": {...}}, the Shopify Admin API / webhook wrapper
+    /**
+     * The products of a call that carries several: a JSON array, or an object
+     * whose only key is "products" holding an array. Null for any other body,
+     * which is then read as one product.
+     */
+    private static List<Object> bulkOf(Object parsed) {
+        if (parsed instanceof List<Object>) {
+            return (List<Object>) parsed;
+        }
+        if (parsed instanceof Map<String, Object>) {
+            Map<String, Object> wrapper = (Map<String, Object>) parsed;
+            if (wrapper.size() == 1 && wrapper.get(BULK_KEY) instanceof List<Object>) {
+                return (List<Object>) wrapper.get(BULK_KEY);
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, Object> single(Object parsed) {
+        if (!(parsed instanceof Map<String, Object>)) {
+            throw badRequest(
+                'INVALID_JSON', null,
+                'Request body must be one product as a JSON object, or several products as a JSON array.'
+            );
+        }
+        return unwrapped((Map<String, Object>) parsed);
+    }
+
+    /** {"product": {...}}, the Shopify Admin API / webhook wrapper, is unwrapped. */
+    private static Map<String, Object> unwrapped(Map<String, Object> product) {
         if (product.size() == 1 && product.get('product') instanceof Map<String, Object>) {
-            product = (Map<String, Object>) product.get('product');
+            return (Map<String, Object>) product.get('product');
         }
         return product;
+    }
+
+    /** One entry of a list of products. */
+    private static Map<String, Object> entry(Object sent) {
+        if (!(sent instanceof Map<String, Object>)) {
+            throw badRequest('INVALID_JSON', null, 'Each entry of the list must be one product as a JSON object.');
+        }
+        return unwrapped((Map<String, Object>) sent);
+    }
+
+    /** The id as sent, to name the product in the result even when it is rejected. */
+    private static String sentId(Map<String, Object> product) {
+        Object value = product.get('id');
+        if (value == null || value instanceof Map<String, Object> || value instanceof List<Object>) {
+            return null;
+        }
+        return String.valueOf(value).left(255);
+    }
+
+    // =====================================================================
+    // Several products in one call
+    // =====================================================================
+
+    /**
+     * Stores the products of a list. Each product is checked and saved on its
+     * own, exactly as a single product is: a valid one is stored, a rejected
+     * one is reported with its position in the list (index, from 0), its id
+     * and the same errorCode, message and field a single call would get.
+     *
+     *   201 every product stored
+     *   207 some stored, some rejected
+     *   400 none stored (500 when a rejection was a save failure)
+     *
+     * An empty list, or more than MAX_RECORDS products, rejects the whole call.
+     */
+    private static void receiveProducts(RestResponse response, List<Object> products) {
+        if (products.isEmpty()) {
+            throw badRequest('INVALID_JSON', null, 'The list of products is empty. Send at least one product.');
+        }
+        if (products.size() > MAX_RECORDS) {
+            throw badRequest(
+                'TOO_MANY_RECORDS', null,
+                products.size() + ' products were sent in one call; at most ' + MAX_RECORDS + ' are accepted. Nothing was saved.'
+            );
+        }
+
+        // 1. Check every product and its variants; nothing is saved yet
+        List<BulkResult> results = new List<BulkResult>();
+        List<Item> items = new List<Item>();
+        Integer rows = 0;
+        for (Integer i = 0; i < products.size(); i++) {
+            BulkResult result = new BulkResult();
+            result.index = i;
+            results.add(result);
+            try {
+                Map<String, Object> product = entry(products[i]);
+                result.shopifyProductId = sentId(product);
+                Item item = new Item();
+                item.result = result;
+                item.record = buildRecord(product);
+                item.variants = buildVariants(product);
+                items.add(item);
+                rows += 1 + item.variants.size();
+            } catch (ApiException e) {
+                result.reject(e.errorCode, e.httpStatus, e.jsonField, e.getMessage());
+            }
+        }
+        if (rows > maxRows) {
+            throw badRequest(
+                'TOO_MANY_RECORDS', null,
+                'The products of this call have ' + rows + ' products and variants together; at most ' + maxRows
+                    + ' can be saved in one call. Send fewer products per call. Nothing was saved.'
+            );
+        }
+
+        // 2. Save the valid ones, each product with all of its variants or not at all
+        try {
+            save(items);
+        } catch (DmlException e) {
+            throw error('DML_EXCEPTION', 500, null, e.getDmlMessage(0));
+        }
+
+        // 3. Answer for each product, in the order sent
+        Set<Id> savedIds = new Set<Id>();
+        for (BulkResult result : results) {
+            if (result.stagingProductId != null) {
+                savedIds.add(result.stagingProductId);
+            }
+        }
+        Map<Id, Staging_Product__c> saved = new Map<Id, Staging_Product__c>([
+            SELECT Id, Name, Shopify_Id__c FROM Staging_Product__c WHERE Id IN :savedIds WITH SYSTEM_MODE
+        ]);
+        for (BulkResult result : results) {
+            Staging_Product__c row = saved.get(result.stagingProductId);
+            if (row != null) {
+                result.success = true;
+                result.stagingProductNumber = row.Name;
+                result.shopifyProductId = row.Shopify_Id__c;
+                result.message = 'Product received and stored as ' + row.Name + ' with '
+                    + result.variantCount + (result.variantCount == 1 ? ' variant.' : ' variants.');
+            }
+        }
+        writeResults(response, results);
+    }
+
+    /**
+     * Saves the products, then their variants. When every variant is saved,
+     * that is all. When a variant cannot be saved, everything saved by this
+     * attempt is undone, the products that failed are rejected, and the
+     * others are saved again, so that no product is left with only some of
+     * its variants.
+     */
+    private static void save(List<Item> items) {
+        List<Item> waiting = items;
+        while (!waiting.isEmpty()) {
+            Integer rows = 0;
+            for (Item item : waiting) {
+                rows += 1 + item.variants.size();
+            }
+            if (Limits.getDmlRows() + rows > Limits.getLimitDmlRows()
+                || Limits.getDmlStatements() + 4 > Limits.getLimitDmlStatements()) {
+                for (Item item : waiting) {
+                    item.result.reject('DML_EXCEPTION', 500, null, 'The product could not be saved in this call. Send it again.');
+                }
+                return;
+            }
+
+            Savepoint beforeSave = Database.setSavepoint();
+            List<Staging_Product__c> parents = new List<Staging_Product__c>();
+            for (Item item : waiting) {
+                parents.add(item.record);
+            }
+            List<Database.SaveResult> parentSaves = Database.insert(parents, false);
+
+            List<Staging_Product_Variant__c> children = new List<Staging_Product_Variant__c>();
+            List<Item> itemOfChild = new List<Item>();
+            for (Integer i = 0; i < waiting.size(); i++) {
+                Item item = waiting[i];
+                if (!parentSaves[i].isSuccess()) {
+                    item.failure = parentSaves[i].getErrors()[0].getMessage();
+                    continue;
+                }
+                for (Staging_Product_Variant__c variant : item.variants) {
+                    variant.Staging_Product__c =
+                        (failVariantForTest != null && failVariantForTest == variant.Id__c) ? null : item.record.Id;
+                    children.add(variant);
+                    itemOfChild.add(item);
+                }
+            }
+            List<Database.SaveResult> childSaves = Database.insert(children, false);
+            Boolean variantFailed = false;
+            for (Integer i = 0; i < childSaves.size(); i++) {
+                if (!childSaves[i].isSuccess()) {
+                    variantFailed = true;
+                    if (itemOfChild[i].failure == null) {
+                        itemOfChild[i].failure = childSaves[i].getErrors()[0].getMessage();
+                    }
+                }
+            }
+
+            List<Item> again = new List<Item>();
+            if (variantFailed) {
+                Database.rollback(beforeSave);
+            }
+            for (Item item : waiting) {
+                if (item.failure != null) {
+                    item.result.reject('DML_EXCEPTION', 500, null, item.failure);
+                } else if (variantFailed) {
+                    again.add(item.unsaved());
+                } else {
+                    item.result.stagingProductId = item.record.Id;
+                    item.result.variantCount = item.variants.size();
+                }
+            }
+            waiting = again;
+        }
+    }
+
+    /** Counts the results, writes the response and logs a call that had rejections. */
+    private static void writeResults(RestResponse response, List<BulkResult> results) {
+        BulkResponse body = new BulkResponse();
+        body.total = results.size();
+        body.results = results;
+
+        Integer worstStatus = 400;
+        List<String> reasons = new List<String>();
+        for (BulkResult result : results) {
+            if (result.success) {
+                body.stored++;
+            } else {
+                body.failed++;
+                worstStatus = Math.max(worstStatus, result.httpStatus);
+                reasons.add('[' + result.index + '] ' + result.message);
+            }
+        }
+        body.success = body.failed == 0;
+        body.errorCode = body.failed == 0 ? null : RECORDS_REJECTED;
+        body.message = body.stored + ' of ' + body.total + ' products stored.'
+            + (body.failed == 0 ? '' : ' ' + body.failed + ' rejected: see results.');
+
+        response.statusCode = body.failed == 0 ? 201 : (body.stored > 0 ? 207 : worstStatus);
+        response.responseBody = Blob.valueOf(JSON.serialize(body, true));
+
+        if (body.failed > 0) {
+            IntegrationLogService.logError(
+                IntegrationLogService.API_PRODUCT, 'ShreeHariProductRestResource', 'receiveProduct',
+                error(RECORDS_REJECTED, response.statusCode, null,
+                    body.failed + ' of ' + body.total + ' products rejected. ' + String.join(reasons, ' | '))
+            );
+        }
     }
 
     // =====================================================================
@@ -564,6 +835,61 @@ global with sharing class ShreeHariProductRestResource {
         public String shopifyProductId;
         public Integer variantCount;
         public String message;
+    }
+
+    /** The answer to a call that carried several products. */
+    public class BulkResponse {
+        public Boolean success;
+        public Integer total;
+        public Integer stored = 0;
+        public Integer failed = 0;
+        public String errorCode;
+        public String message;
+        public List<BulkResult> results;
+    }
+
+    /** One product of the list: what a single call would have answered, with its position. */
+    public class BulkResult {
+        public Integer index;
+        public Boolean success = false;
+        public Id stagingProductId;
+        public String stagingProductNumber;
+        public String shopifyProductId;
+        public Integer variantCount;
+        public String errorCode;
+        public String message;
+        public String field;
+        public Integer httpStatus;
+
+        public void reject(String errorCode, Integer httpStatus, String jsonField, String message) {
+            this.success = false;
+            this.stagingProductId = null;
+            this.errorCode = errorCode;
+            this.httpStatus = httpStatus == null ? 500 : httpStatus;
+            this.field = jsonField;
+            this.message = message;
+        }
+    }
+
+    /** One valid product of a list, with its variants and its place in the answer. */
+    private class Item {
+        public BulkResult result;
+        public Staging_Product__c record;
+        public List<Staging_Product_Variant__c> variants;
+        /** Why it could not be saved; null while nothing failed. */
+        public String failure;
+
+        /** The same product and variants as records not yet saved, after a rollback. */
+        public Item unsaved() {
+            Item copy = new Item();
+            copy.result = result;
+            copy.record = record.clone(false, true, false, false);
+            copy.variants = new List<Staging_Product_Variant__c>();
+            for (Staging_Product_Variant__c variant : variants) {
+                copy.variants.add(variant.clone(false, true, false, false));
+            }
+            return copy;
+        }
     }
 
     public class ApiException extends Exception {

@@ -270,7 +270,7 @@
 
 <div class="runner">
   <div><b>Shree Hari Jewellers &times; Salesforce</b> <span class="r">&mdash; Shopify Product REST API</span></div>
-  <div class="r">Draft v1.0 &nbsp;|&nbsp; Nov 2026 &nbsp;|&nbsp; UAT</div>
+  <div class="r">Draft v1.1 &nbsp;|&nbsp; Nov 2026 &nbsp;|&nbsp; UAT</div>
 </div>
 
 <div class="wrap">
@@ -293,7 +293,7 @@
     <hr class="sect-rule">
 
     <div class="note">
-      <p><span class="lbl">Integration pattern:</span> the website POSTs one Shopify product as JSON, in the shape of the Shopify Liquid <a href="https://shopify.dev/docs/api/liquid/objects/product"><code>product</code> object</a>. Salesforce stores it as one <strong>Staging Product</strong> record, with one <strong>Staging Product Variant</strong> record under it for each entry of <code>variants</code>, and returns the product record&rsquo;s Id and number. Property names are the Shopify names, unchanged.</p>
+      <p><span class="lbl">Integration pattern:</span> the website POSTs a list of Shopify products as one JSON array, <code>[ {&hellip;}, {&hellip;}, {&hellip;} ]</code>, with 1 to 100 products per call. Each entry is in the shape of the Shopify Liquid <a href="https://shopify.dev/docs/api/liquid/objects/product"><code>product</code> object</a>. Salesforce stores each one as a <strong>Staging Product</strong> record, with one <strong>Staging Product Variant</strong> record under it for each entry of <code>variants</code>, and returns, for each product, the record&rsquo;s Id and number. Property names are the Shopify names, unchanged.</p>
     </div>
 
     <div class="flow">
@@ -306,7 +306,7 @@
       <div class="box"><em>Result</em>Staging Product SP-number<br>+ one Staging Product Variant per variant</div>
     </div>
 
-    <p>Every call creates a new Staging Product record, so Salesforce keeps a full history of what was sent. Records are processed inside Salesforce afterwards and need nothing further from the website.</p>
+    <p>Every product sent creates a new Staging Product record, so Salesforce keeps a full history of what was sent. Records are processed inside Salesforce afterwards and need nothing further from the website.</p>
 
     <div class="note warn">
       <p><span class="lbl">Whatever you send is stored.</span> All 44 properties of the Shopify <code>product</code> object and all 39 of the <code>variant</code> object are stored, and any other key is kept in <em>Additional Properties</em>.</p>
@@ -364,7 +364,11 @@ grant_type=client_credentials
           <tr><td class="fld">Content-Type</td><td class="api">application/json</td></tr>
           <tr><td class="fld">Character set</td><td>UTF-8</td></tr>
           <tr><td class="fld">Property names</td><td>Exactly the Shopify Liquid <code>product</code> property names, in <code>snake_case</code> &mdash; <code>price_min</code>, <code>variants_count</code>, <code>gift_card?</code>. Names ending in <code>?</code> are also accepted without it (<code>gift_card</code>). Names are case-sensitive: <code>Title</code> is not <code>title</code> and would be kept in <em>Additional Properties</em></td></tr>
-          <tr><td class="fld">Payload shape</td><td>One product per request, as one JSON object with the properties at the top level, exactly as in the samples in section 06. A body of the form <code>{"product": {&hellip;}}</code> is also accepted. Arrays of products are rejected</td></tr>
+          <tr><td class="fld">Payload shape</td><td>Always a JSON array of products: <code>[ {&hellip;}, {&hellip;}, {&hellip;} ]</code>. One product is sent as an array with one entry: <code>[ {&hellip;} ]</code>. Each entry is one product as a JSON object with the properties at the top level, exactly as in the samples in section 06</td></tr>
+          <tr><td class="fld">Products per call</td><td>1 to 100. A call with more than 100 products, or with an empty array, is rejected and nothing is stored. A call may hold at most 9,900 products and variants together; a call with more is rejected in the same way</td></tr>
+          <tr><td class="fld">Each product on its own</td><td>Every product of the array is checked and stored separately. A product that is rejected does not stop the others: the valid ones are stored, and the answer names each rejected product with its position in the array, its <code>id</code>, the property at fault and the reason. A product is stored with all of its variants or not at all</td></tr>
+          <tr><td class="fld">Order of the answer</td><td>The answer lists one result per product, in the order sent. <code>index</code> is the position in the array, counted from 0</td></tr>
+          <tr><td class="fld">Size of a call</td><td>Salesforce accepts about 6 MB per call</td></tr>
           <tr><td class="fld">Required</td><td>Only <code>id</code></td></tr>
           <tr><td class="fld">Empty values</td><td><code>null</code> is accepted and leaves the field blank. A property that is left out also leaves its field blank</td></tr>
           <tr><td class="fld">Numbers</td><td>JSON numbers, unformatted &mdash; <code>12500000</code>. Numeric text such as <code>"12500000"</code> is also accepted; <code>"1,25,000"</code> and <code>"&#8377;1,25,000"</code> are rejected</td></tr>
@@ -374,7 +378,7 @@ grant_type=client_credentials
           <tr><td class="fld">Objects and arrays</td><td>Stored as JSON text, unchanged, whatever their content</td></tr>
           <tr><td class="fld">Other properties</td><td>Any property not listed in section 04 is not rejected: it is kept on the record in <em>Additional Properties</em> (up to 131,072 characters of JSON for all such properties together), so nothing sent is lost</td></tr>
           <tr><td class="fld">Fixed value lists</td><td>None at product level. The Shopify <code>product</code> object defines no property with a fixed set of values</td></tr>
-          <tr><td class="fld">Repeats and retries</td><td>Each successful call creates a new record, including a retry of a call that already succeeded. Retry only on <span class="code-4xx">401</span> (after re-authenticating) and <span class="code-4xx">500</span></td></tr>
+          <tr><td class="fld">Repeats and retries</td><td>Each product that is stored creates a new record, including a product sent again after it was already stored. On <span class="code-4xx">207</span> send again only the products reported with <code>"success": false</code>, after correcting them. Send the whole call again only on <span class="code-4xx">401</span> (after re-authenticating) and <span class="code-4xx">500</span></td></tr>
         </tbody>
       </table>
     </div>
@@ -390,7 +394,7 @@ grant_type=client_credentials
       <span class="path">/services/apexrest/shreehari/v1/products</span>
       <span class="tag">Send Product</span>
     </div>
-    <p style="font-size:12.5px;color:var(--ink-soft)">Stores one Shopify product as a Staging Product record and returns its Id and number.</p>
+    <p style="font-size:12.5px;color:var(--ink-soft)">Stores each Shopify product of the array as a Staging Product record and returns the Id and number of each.</p>
 
     <h3>Request headers</h3>
     <div class="tbl">
@@ -567,243 +571,245 @@ grant_type=client_credentials
     <p style="font-size:12.5px;color:var(--ink-soft)">A product with two variants. It shows every property and key we expect. Shortened for reading: every list shows one entry. The complete request is in the file <code>Product_Sample_Recommended.json</code>.</p>
     <div class="codeblock">
       <div class="bar">POST /services/apexrest/shreehari/v1/products</div>
-<pre>{
-  <span class="k">"available"</span>: true,
-  <span class="k">"category"</span>: {
-    <span class="k">"ancestors"</span>: [
+<pre>[
+  {
+    <span class="k">"available"</span>: true,
+    <span class="k">"category"</span>: {
+      <span class="k">"ancestors"</span>: [
+        {
+          <span class="k">"gid"</span>: <span class="s">"gid://shopify/TaxonomyCategory/aa"</span>,
+          <span class="k">"id"</span>: <span class="s">"aa"</span>,
+          <span class="k">"name"</span>: <span class="s">"Apparel &amp; Accessories"</span>
+        }
+      ],
+      <span class="k">"gid"</span>: <span class="s">"gid://shopify/TaxonomyCategory/aa-6-8"</span>,
+      <span class="k">"id"</span>: <span class="s">"aa-6-8"</span>,
+      <span class="k">"name"</span>: <span class="s">"Necklaces"</span>
+    },
+    <span class="k">"collections"</span>: [
+      <span class="s">"Bridal Collection"</span>
+    ],
+    <span class="k">"compare_at_price"</span>: 13200000,
+    <span class="k">"compare_at_price_max"</span>: 14500000,
+    <span class="k">"compare_at_price_min"</span>: 13200000,
+    <span class="k">"compare_at_price_varies"</span>: true,
+    <span class="k">"created_at"</span>: <span class="s">"2026-10-05 11:20:45 +0530"</span>,
+    <span class="k">"description"</span>: <span class="s">"&lt;p&gt;Handcrafted 22K gold Kundan necklace with ruby drops. BIS hallmarked.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Gross weight: 42.35 g&lt;/li&gt;&lt;li&gt;Stone: Kundan, ruby&lt;/li&gt;&lt;/ul&gt;"</span>,
+    <span class="k">"featured_image"</span>: {
+      <span class="k">"id"</span>: 38211457704065
+    },
+    <span class="k">"featured_media"</span>: {
+      <span class="k">"id"</span>: 30155201634433
+    },
+    <span class="k">"first_available_variant"</span>: {
+      <span class="k">"id"</span>: 45120398417025
+    },
+    <span class="k">"gift_card?"</span>: false,
+    <span class="k">"handle"</span>: <span class="s">"22k-gold-kundan-necklace"</span>,
+    <span class="k">"has_only_default_variant"</span>: false,
+    <span class="k">"id"</span>: 8412036579457,
+    <span class="k">"images"</span>: [
       {
-        <span class="k">"gid"</span>: <span class="s">"gid://shopify/TaxonomyCategory/aa"</span>,
-        <span class="k">"id"</span>: <span class="s">"aa"</span>,
-        <span class="k">"name"</span>: <span class="s">"Apparel &amp; Accessories"</span>
+        <span class="k">"alt"</span>: <span class="s">"Kundan necklace, front"</span>,
+        <span class="k">"aspect_ratio"</span>: 1.0,
+        <span class="k">"attached_to_variant?"</span>: true,
+        <span class="k">"height"</span>: 2400,
+        <span class="k">"id"</span>: 38211457704065,
+        <span class="k">"position"</span>: 1,
+        <span class="k">"product_id"</span>: 8412036579457,
+        <span class="k">"src"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/kundan-necklace-front.jpg"</span>,
+        <span class="k">"variants"</span>: [
+          {
+            <span class="k">"id"</span>: 45120398417025
+          }
+        ],
+        <span class="k">"width"</span>: 2400
       }
     ],
-    <span class="k">"gid"</span>: <span class="s">"gid://shopify/TaxonomyCategory/aa-6-8"</span>,
-    <span class="k">"id"</span>: <span class="s">"aa-6-8"</span>,
-    <span class="k">"name"</span>: <span class="s">"Necklaces"</span>
-  },
-  <span class="k">"collections"</span>: [
-    <span class="s">"Bridal Collection"</span>
-  ],
-  <span class="k">"compare_at_price"</span>: 13200000,
-  <span class="k">"compare_at_price_max"</span>: 14500000,
-  <span class="k">"compare_at_price_min"</span>: 13200000,
-  <span class="k">"compare_at_price_varies"</span>: true,
-  <span class="k">"created_at"</span>: <span class="s">"2026-10-05 11:20:45 +0530"</span>,
-  <span class="k">"description"</span>: <span class="s">"&lt;p&gt;Handcrafted 22K gold Kundan necklace with ruby drops. BIS hallmarked.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Gross weight: 42.35 g&lt;/li&gt;&lt;li&gt;Stone: Kundan, ruby&lt;/li&gt;&lt;/ul&gt;"</span>,
-  <span class="k">"featured_image"</span>: {
-    <span class="k">"id"</span>: 38211457704065
-  },
-  <span class="k">"featured_media"</span>: {
-    <span class="k">"id"</span>: 30155201634433
-  },
-  <span class="k">"first_available_variant"</span>: {
-    <span class="k">"id"</span>: 45120398417025
-  },
-  <span class="k">"gift_card?"</span>: false,
-  <span class="k">"handle"</span>: <span class="s">"22k-gold-kundan-necklace"</span>,
-  <span class="k">"has_only_default_variant"</span>: false,
-  <span class="k">"id"</span>: 8412036579457,
-  <span class="k">"images"</span>: [
-    {
-      <span class="k">"alt"</span>: <span class="s">"Kundan necklace, front"</span>,
-      <span class="k">"aspect_ratio"</span>: 1.0,
-      <span class="k">"attached_to_variant?"</span>: true,
-      <span class="k">"height"</span>: 2400,
-      <span class="k">"id"</span>: 38211457704065,
-      <span class="k">"position"</span>: 1,
-      <span class="k">"product_id"</span>: 8412036579457,
-      <span class="k">"src"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/kundan-necklace-front.jpg"</span>,
-      <span class="k">"variants"</span>: [
-        {
-          <span class="k">"id"</span>: 45120398417025
-        }
-      ],
-      <span class="k">"width"</span>: 2400
-    }
-  ],
-  <span class="k">"media"</span>: [
-    {
-      <span class="k">"alt"</span>: <span class="s">"Necklace on model"</span>,
-      <span class="k">"aspect_ratio"</span>: 1.778,
-      <span class="k">"duration"</span>: 21500,
-      <span class="k">"id"</span>: 30155201699969,
-      <span class="k">"media_type"</span>: <span class="s">"video"</span>,
-      <span class="k">"position"</span>: 3,
-      <span class="k">"preview_image"</span>: {
+    <span class="k">"media"</span>: [
+      {
         <span class="k">"alt"</span>: <span class="s">"Necklace on model"</span>,
         <span class="k">"aspect_ratio"</span>: 1.778,
-        <span class="k">"height"</span>: 1080,
-        <span class="k">"src"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/preview_images/kundan-necklace-video.jpg"</span>,
-        <span class="k">"width"</span>: 1920
-      },
-      <span class="k">"sources"</span>: [
-        {
-          <span class="k">"format"</span>: <span class="s">"mp4"</span>,
-          <span class="k">"height"</span>: 1080,
-          <span class="k">"mime_type"</span>: <span class="s">"video/mp4"</span>,
-          <span class="k">"url"</span>: <span class="s">"//shreehari.example.com/cdn/shop/videos/kundan-necklace.HD-1080p.mp4"</span>,
-          <span class="k">"width"</span>: 1920
-        }
-      ]
-    }
-  ],
-  <span class="k">"metafields"</span>: {
-    <span class="k">"custom"</span>: {
-      <span class="k">"purity"</span>: <span class="s">"22K"</span>,
-      <span class="k">"gross_weight"</span>: 42.35,
-      <span class="k">"stone_details"</span>: <span class="s">"Kundan polki, 6 ruby drops"</span>,
-      <span class="k">"certificate"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/bis-certificate-nk-kun.pdf"</span>,
-      <span class="k">"matching_earrings"</span>: {
-        <span class="k">"id"</span>: 8412036612225,
-        <span class="k">"handle"</span>: <span class="s">"22k-gold-kundan-earrings"</span>
-      }
-    }
-  },
-  <span class="k">"options_with_values"</span>: [
-    {
-      <span class="k">"name"</span>: <span class="s">"Purity"</span>,
-      <span class="k">"position"</span>: 1,
-      <span class="k">"selected_value"</span>: <span class="s">"22K"</span>,
-      <span class="k">"values"</span>: [
-        {
-          <span class="k">"available"</span>: true,
-          <span class="k">"id"</span>: 3120045883393,
-          <span class="k">"name"</span>: <span class="s">"22K"</span>,
-          <span class="k">"product_url"</span>: null,
-          <span class="k">"selected"</span>: true,
-          <span class="k">"swatch"</span>: null
-        }
-      ]
-    }
-  ],
-  <span class="k">"price"</span>: 12500000,
-  <span class="k">"price_max"</span>: 13800000,
-  <span class="k">"price_min"</span>: 12500000,
-  <span class="k">"price_varies"</span>: true,
-  <span class="k">"published_at"</span>: <span class="s">"2026-10-06 10:00:00 +0530"</span>,
-  <span class="k">"quantity_price_breaks_configured?"</span>: false,
-  <span class="k">"requires_selling_plan"</span>: false,
-  <span class="k">"selling_plan_groups"</span>: [],
-  <span class="k">"tags"</span>: [
-    <span class="s">"bridal"</span>
-  ],
-  <span class="k">"template_suffix"</span>: <span class="s">"bridal"</span>,
-  <span class="k">"title"</span>: <span class="s">"22K Gold Kundan Necklace"</span>,
-  <span class="k">"type"</span>: <span class="s">"Necklace"</span>,
-  <span class="k">"url"</span>: <span class="s">"/products/22k-gold-kundan-necklace"</span>,
-  <span class="k">"variants"</span>: [
-    {
-      <span class="k">"available"</span>: true,
-      <span class="k">"barcode"</span>: null,
-      <span class="k">"compare_at_price"</span>: 13200000,
-      <span class="k">"featured_image"</span>: {
-        <span class="k">"alt"</span>: <span class="s">"Kundan necklace, front"</span>,
-        <span class="k">"aspect_ratio"</span>: 1.0,
-        <span class="k">"attached_to_variant?"</span>: true,
-        <span class="k">"height"</span>: 2400,
-        <span class="k">"id"</span>: 38211457704065,
-        <span class="k">"position"</span>: 1,
-        <span class="k">"product_id"</span>: 8412036579457,
-        <span class="k">"src"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/kundan-necklace-front.jpg"</span>,
-        <span class="k">"variants"</span>: [
-          {
-            <span class="k">"id"</span>: 45120398417025
-          }
-        ],
-        <span class="k">"width"</span>: 2400
-      },
-      <span class="k">"featured_media"</span>: {
-        <span class="k">"alt"</span>: <span class="s">"Kundan necklace, front"</span>,
-        <span class="k">"id"</span>: 30155201634433,
-        <span class="k">"media_type"</span>: <span class="s">"image"</span>,
-        <span class="k">"position"</span>: 1,
+        <span class="k">"duration"</span>: 21500,
+        <span class="k">"id"</span>: 30155201699969,
+        <span class="k">"media_type"</span>: <span class="s">"video"</span>,
+        <span class="k">"position"</span>: 3,
         <span class="k">"preview_image"</span>: {
+          <span class="k">"alt"</span>: <span class="s">"Necklace on model"</span>,
+          <span class="k">"aspect_ratio"</span>: 1.778,
+          <span class="k">"height"</span>: 1080,
+          <span class="k">"src"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/preview_images/kundan-necklace-video.jpg"</span>,
+          <span class="k">"width"</span>: 1920
+        },
+        <span class="k">"sources"</span>: [
+          {
+            <span class="k">"format"</span>: <span class="s">"mp4"</span>,
+            <span class="k">"height"</span>: 1080,
+            <span class="k">"mime_type"</span>: <span class="s">"video/mp4"</span>,
+            <span class="k">"url"</span>: <span class="s">"//shreehari.example.com/cdn/shop/videos/kundan-necklace.HD-1080p.mp4"</span>,
+            <span class="k">"width"</span>: 1920
+          }
+        ]
+      }
+    ],
+    <span class="k">"metafields"</span>: {
+      <span class="k">"custom"</span>: {
+        <span class="k">"purity"</span>: <span class="s">"22K"</span>,
+        <span class="k">"gross_weight"</span>: 42.35,
+        <span class="k">"stone_details"</span>: <span class="s">"Kundan polki, 6 ruby drops"</span>,
+        <span class="k">"certificate"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/bis-certificate-nk-kun.pdf"</span>,
+        <span class="k">"matching_earrings"</span>: {
+          <span class="k">"id"</span>: 8412036612225,
+          <span class="k">"handle"</span>: <span class="s">"22k-gold-kundan-earrings"</span>
+        }
+      }
+    },
+    <span class="k">"options_with_values"</span>: [
+      {
+        <span class="k">"name"</span>: <span class="s">"Purity"</span>,
+        <span class="k">"position"</span>: 1,
+        <span class="k">"selected_value"</span>: <span class="s">"22K"</span>,
+        <span class="k">"values"</span>: [
+          {
+            <span class="k">"available"</span>: true,
+            <span class="k">"id"</span>: 3120045883393,
+            <span class="k">"name"</span>: <span class="s">"22K"</span>,
+            <span class="k">"product_url"</span>: null,
+            <span class="k">"selected"</span>: true,
+            <span class="k">"swatch"</span>: null
+          }
+        ]
+      }
+    ],
+    <span class="k">"price"</span>: 12500000,
+    <span class="k">"price_max"</span>: 13800000,
+    <span class="k">"price_min"</span>: 12500000,
+    <span class="k">"price_varies"</span>: true,
+    <span class="k">"published_at"</span>: <span class="s">"2026-10-06 10:00:00 +0530"</span>,
+    <span class="k">"quantity_price_breaks_configured?"</span>: false,
+    <span class="k">"requires_selling_plan"</span>: false,
+    <span class="k">"selling_plan_groups"</span>: [],
+    <span class="k">"tags"</span>: [
+      <span class="s">"bridal"</span>
+    ],
+    <span class="k">"template_suffix"</span>: <span class="s">"bridal"</span>,
+    <span class="k">"title"</span>: <span class="s">"22K Gold Kundan Necklace"</span>,
+    <span class="k">"type"</span>: <span class="s">"Necklace"</span>,
+    <span class="k">"url"</span>: <span class="s">"/products/22k-gold-kundan-necklace"</span>,
+    <span class="k">"variants"</span>: [
+      {
+        <span class="k">"available"</span>: true,
+        <span class="k">"barcode"</span>: null,
+        <span class="k">"compare_at_price"</span>: 13200000,
+        <span class="k">"featured_image"</span>: {
           <span class="k">"alt"</span>: <span class="s">"Kundan necklace, front"</span>,
           <span class="k">"aspect_ratio"</span>: 1.0,
+          <span class="k">"attached_to_variant?"</span>: true,
           <span class="k">"height"</span>: 2400,
+          <span class="k">"id"</span>: 38211457704065,
+          <span class="k">"position"</span>: 1,
+          <span class="k">"product_id"</span>: 8412036579457,
           <span class="k">"src"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/kundan-necklace-front.jpg"</span>,
+          <span class="k">"variants"</span>: [
+            {
+              <span class="k">"id"</span>: 45120398417025
+            }
+          ],
           <span class="k">"width"</span>: 2400
-        }
-      },
-      <span class="k">"id"</span>: 45120398417025,
-      <span class="k">"image"</span>: {
-        <span class="k">"alt"</span>: <span class="s">"Kundan necklace, front"</span>,
-        <span class="k">"aspect_ratio"</span>: 1.0,
-        <span class="k">"attached_to_variant?"</span>: true,
-        <span class="k">"height"</span>: 2400,
-        <span class="k">"id"</span>: 38211457704065,
-        <span class="k">"position"</span>: 1,
-        <span class="k">"product_id"</span>: 8412036579457,
-        <span class="k">"src"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/kundan-necklace-front.jpg"</span>,
-        <span class="k">"variants"</span>: [
+        },
+        <span class="k">"featured_media"</span>: {
+          <span class="k">"alt"</span>: <span class="s">"Kundan necklace, front"</span>,
+          <span class="k">"id"</span>: 30155201634433,
+          <span class="k">"media_type"</span>: <span class="s">"image"</span>,
+          <span class="k">"position"</span>: 1,
+          <span class="k">"preview_image"</span>: {
+            <span class="k">"alt"</span>: <span class="s">"Kundan necklace, front"</span>,
+            <span class="k">"aspect_ratio"</span>: 1.0,
+            <span class="k">"height"</span>: 2400,
+            <span class="k">"src"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/kundan-necklace-front.jpg"</span>,
+            <span class="k">"width"</span>: 2400
+          }
+        },
+        <span class="k">"id"</span>: 45120398417025,
+        <span class="k">"image"</span>: {
+          <span class="k">"alt"</span>: <span class="s">"Kundan necklace, front"</span>,
+          <span class="k">"aspect_ratio"</span>: 1.0,
+          <span class="k">"attached_to_variant?"</span>: true,
+          <span class="k">"height"</span>: 2400,
+          <span class="k">"id"</span>: 38211457704065,
+          <span class="k">"position"</span>: 1,
+          <span class="k">"product_id"</span>: 8412036579457,
+          <span class="k">"src"</span>: <span class="s">"//shreehari.example.com/cdn/shop/files/kundan-necklace-front.jpg"</span>,
+          <span class="k">"variants"</span>: [
+            {
+              <span class="k">"id"</span>: 45120398417025
+            }
+          ],
+          <span class="k">"width"</span>: 2400
+        },
+        <span class="k">"incoming"</span>: false,
+        <span class="k">"inventory_management"</span>: <span class="s">"shopify"</span>,
+        <span class="k">"inventory_policy"</span>: <span class="s">"deny"</span>,
+        <span class="k">"inventory_quantity"</span>: 3,
+        <span class="k">"matched"</span>: true,
+        <span class="k">"metafields"</span>: {
+          <span class="k">"custom"</span>: {
+            <span class="k">"net_weight"</span>: 38.85
+          }
+        },
+        <span class="k">"next_incoming_date"</span>: null,
+        <span class="k">"option1"</span>: <span class="s">"22K"</span>,
+        <span class="k">"option2"</span>: <span class="s">"16 inch"</span>,
+        <span class="k">"option3"</span>: null,
+        <span class="k">"options"</span>: [
+          <span class="s">"22K"</span>
+        ],
+        <span class="k">"options_with_values"</span>: [
           {
-            <span class="k">"id"</span>: 45120398417025
+            <span class="k">"name"</span>: <span class="s">"Purity"</span>,
+            <span class="k">"value"</span>: <span class="s">"22K"</span>
           }
         ],
-        <span class="k">"width"</span>: 2400
-      },
-      <span class="k">"incoming"</span>: false,
-      <span class="k">"inventory_management"</span>: <span class="s">"shopify"</span>,
-      <span class="k">"inventory_policy"</span>: <span class="s">"deny"</span>,
-      <span class="k">"inventory_quantity"</span>: 3,
-      <span class="k">"matched"</span>: true,
-      <span class="k">"metafields"</span>: {
-        <span class="k">"custom"</span>: {
-          <span class="k">"net_weight"</span>: 38.85
-        }
-      },
-      <span class="k">"next_incoming_date"</span>: null,
-      <span class="k">"option1"</span>: <span class="s">"22K"</span>,
-      <span class="k">"option2"</span>: <span class="s">"16 inch"</span>,
-      <span class="k">"option3"</span>: null,
-      <span class="k">"options"</span>: [
-        <span class="s">"22K"</span>
-      ],
-      <span class="k">"options_with_values"</span>: [
-        {
-          <span class="k">"name"</span>: <span class="s">"Purity"</span>,
-          <span class="k">"value"</span>: <span class="s">"22K"</span>
-        }
-      ],
-      <span class="k">"price"</span>: 12500000,
-      <span class="k">"quantity_price_breaks"</span>: [],
-      <span class="k">"quantity_price_breaks_configured?"</span>: false,
-      <span class="k">"quantity_rule"</span>: {
-        <span class="k">"min"</span>: 1,
-        <span class="k">"max"</span>: null,
-        <span class="k">"increment"</span>: 1
-      },
-      <span class="k">"requires_selling_plan"</span>: false,
-      <span class="k">"requires_shipping"</span>: true,
-      <span class="k">"selected"</span>: false,
-      <span class="k">"selected_selling_plan_allocation"</span>: null,
-      <span class="k">"selling_plan_allocations"</span>: [],
-      <span class="k">"sku"</span>: <span class="s">"NK-KUN-22K-16"</span>,
-      <span class="k">"store_availabilities"</span>: [
-        {
-          <span class="k">"available"</span>: true,
-          <span class="k">"location"</span>: {
-            <span class="k">"id"</span>: 70012345601,
-            <span class="k">"name"</span>: <span class="s">"Shree Hari - Gariahat"</span>
-          },
-          <span class="k">"physical_storefront"</span>: true,
-          <span class="k">"pick_up_enabled"</span>: true,
-          <span class="k">"pick_up_time"</span>: <span class="s">"Usually ready in 24 hours"</span>
-        }
-      ],
-      <span class="k">"taxable"</span>: true,
-      <span class="k">"title"</span>: <span class="s">"22K / 16 inch"</span>,
-      <span class="k">"unit_price"</span>: null,
-      <span class="k">"unit_price_measurement"</span>: null,
-      <span class="k">"url"</span>: <span class="s">"/products/22k-gold-kundan-necklace?variant=45120398417025"</span>,
-      <span class="k">"weight"</span>: 42.35,
-      <span class="k">"weight_in_unit"</span>: 42.35,
-      <span class="k">"weight_unit"</span>: <span class="s">"g"</span>
-    }
-  ],
-  <span class="k">"variants_count"</span>: 2,
-  <span class="k">"vendor"</span>: <span class="s">"Shree Hari Jewellers"</span>
-}</pre>
+        <span class="k">"price"</span>: 12500000,
+        <span class="k">"quantity_price_breaks"</span>: [],
+        <span class="k">"quantity_price_breaks_configured?"</span>: false,
+        <span class="k">"quantity_rule"</span>: {
+          <span class="k">"min"</span>: 1,
+          <span class="k">"max"</span>: null,
+          <span class="k">"increment"</span>: 1
+        },
+        <span class="k">"requires_selling_plan"</span>: false,
+        <span class="k">"requires_shipping"</span>: true,
+        <span class="k">"selected"</span>: false,
+        <span class="k">"selected_selling_plan_allocation"</span>: null,
+        <span class="k">"selling_plan_allocations"</span>: [],
+        <span class="k">"sku"</span>: <span class="s">"NK-KUN-22K-16"</span>,
+        <span class="k">"store_availabilities"</span>: [
+          {
+            <span class="k">"available"</span>: true,
+            <span class="k">"location"</span>: {
+              <span class="k">"id"</span>: 70012345601,
+              <span class="k">"name"</span>: <span class="s">"Shree Hari - Gariahat"</span>
+            },
+            <span class="k">"physical_storefront"</span>: true,
+            <span class="k">"pick_up_enabled"</span>: true,
+            <span class="k">"pick_up_time"</span>: <span class="s">"Usually ready in 24 hours"</span>
+          }
+        ],
+        <span class="k">"taxable"</span>: true,
+        <span class="k">"title"</span>: <span class="s">"22K / 16 inch"</span>,
+        <span class="k">"unit_price"</span>: null,
+        <span class="k">"unit_price_measurement"</span>: null,
+        <span class="k">"url"</span>: <span class="s">"/products/22k-gold-kundan-necklace?variant=45120398417025"</span>,
+        <span class="k">"weight"</span>: 42.35,
+        <span class="k">"weight_in_unit"</span>: 42.35,
+        <span class="k">"weight_unit"</span>: <span class="s">"g"</span>
+      }
+    ],
+    <span class="k">"variants_count"</span>: 2,
+    <span class="k">"vendor"</span>: <span class="s">"Shree Hari Jewellers"</span>
+  }
+]</pre>
     </div>
 
     <h3>Sample request &mdash; full Shopify form</h3>
@@ -813,45 +819,210 @@ grant_type=client_credentials
     <p style="font-size:12.5px;color:var(--ink-soft)">Only <code>id</code> is required. File: <code>Product_Sample_Minimal.json</code>.</p>
     <div class="codeblock">
       <div class="bar">POST /services/apexrest/shreehari/v1/products</div>
-<pre>{
-  <span class="k">"id"</span>: 8412036579458,
-  <span class="k">"title"</span>: <span class="s">"18K Diamond Stud Earrings"</span>,
-  <span class="k">"handle"</span>: <span class="s">"18k-diamond-stud-earrings"</span>,
-  <span class="k">"vendor"</span>: <span class="s">"Shree Hari Jewellers"</span>,
-  <span class="k">"type"</span>: <span class="s">"Earrings"</span>,
-  <span class="k">"price"</span>: 3000000,
-  <span class="k">"available"</span>: true,
-  <span class="k">"variants_count"</span>: 1,
-  <span class="k">"tags"</span>: [
-    <span class="s">"diamond"</span>
-  ]
-}</pre>
+<pre>[
+  {
+    <span class="k">"id"</span>: 8412036579458,
+    <span class="k">"title"</span>: <span class="s">"18K Diamond Stud Earrings"</span>,
+    <span class="k">"handle"</span>: <span class="s">"18k-diamond-stud-earrings"</span>,
+    <span class="k">"vendor"</span>: <span class="s">"Shree Hari Jewellers"</span>,
+    <span class="k">"type"</span>: <span class="s">"Earrings"</span>,
+    <span class="k">"price"</span>: 3000000,
+    <span class="k">"available"</span>: true,
+    <span class="k">"variants_count"</span>: 1,
+    <span class="k">"tags"</span>: [
+      <span class="s">"diamond"</span>
+    ]
+  }
+]</pre>
     </div>
 
-    <h3>Sample response</h3>
+    <h3>Sample request &mdash; several products</h3>
+    <p style="font-size:12.5px;color:var(--ink-soft)">3 products in one call. File: <code>Product_Sample_Bulk.json</code>.</p>
+    <div class="codeblock">
+      <div class="bar">POST /services/apexrest/shreehari/v1/products</div>
+<pre>[
+  {
+    <span class="k">"id"</span>: 8412036579459,
+    <span class="k">"title"</span>: <span class="s">"22K Gold Kundan Necklace"</span>,
+    <span class="k">"handle"</span>: <span class="s">"22k-gold-kundan-necklace"</span>,
+    <span class="k">"vendor"</span>: <span class="s">"Shree Hari Jewellers"</span>,
+    <span class="k">"type"</span>: <span class="s">"Necklace"</span>,
+    <span class="k">"price"</span>: 12500000,
+    <span class="k">"available"</span>: true,
+    <span class="k">"variants_count"</span>: 2,
+    <span class="k">"tags"</span>: [
+      <span class="s">"kundan"</span>,
+      <span class="s">"bridal"</span>
+    ],
+    <span class="k">"variants"</span>: [
+      {
+        <span class="k">"id"</span>: 45120398417025,
+        <span class="k">"title"</span>: <span class="s">"22K / 16 inch"</span>,
+        <span class="k">"sku"</span>: <span class="s">"NK-KUN-22K-16"</span>,
+        <span class="k">"price"</span>: 12500000,
+        <span class="k">"inventory_quantity"</span>: 3
+      },
+      {
+        <span class="k">"id"</span>: 45120398417026,
+        <span class="k">"title"</span>: <span class="s">"22K / 18 inch"</span>,
+        <span class="k">"sku"</span>: <span class="s">"NK-KUN-22K-18"</span>,
+        <span class="k">"price"</span>: 13800000,
+        <span class="k">"inventory_quantity"</span>: 1
+      }
+    ]
+  },
+  {
+    <span class="k">"id"</span>: 8412036579460,
+    <span class="k">"title"</span>: <span class="s">"Gold Coin 10 g (24K)"</span>,
+    <span class="k">"handle"</span>: <span class="s">"gold-coin-10g-24k"</span>,
+    <span class="k">"vendor"</span>: <span class="s">"Shree Hari Jewellers"</span>,
+    <span class="k">"type"</span>: <span class="s">"Coin"</span>,
+    <span class="k">"price"</span>: 7340000,
+    <span class="k">"available"</span>: true,
+    <span class="k">"variants_count"</span>: 1,
+    <span class="k">"tags"</span>: [
+      <span class="s">"coin"</span>,
+      <span class="s">"24k"</span>
+    ],
+    <span class="k">"variants"</span>: [
+      {
+        <span class="k">"id"</span>: 45120398417030,
+        <span class="k">"title"</span>: <span class="s">"Default Title"</span>,
+        <span class="k">"sku"</span>: <span class="s">"CON-24K-10G"</span>,
+        <span class="k">"price"</span>: 7340000,
+        <span class="k">"inventory_quantity"</span>: 12
+      }
+    ]
+  },
+  {
+    <span class="k">"id"</span>: 8412036579461,
+    <span class="k">"title"</span>: <span class="s">"Silver Pooja Thali Set"</span>,
+    <span class="k">"handle"</span>: <span class="s">"silver-pooja-thali-set"</span>,
+    <span class="k">"vendor"</span>: <span class="s">"Shree Hari Jewellers"</span>,
+    <span class="k">"type"</span>: <span class="s">"Silverware"</span>,
+    <span class="k">"price"</span>: 2540000,
+    <span class="k">"available"</span>: true,
+    <span class="k">"variants_count"</span>: 1,
+    <span class="k">"tags"</span>: [
+      <span class="s">"silver"</span>,
+      <span class="s">"pooja"</span>
+    ],
+    <span class="k">"variants"</span>: [
+      {
+        <span class="k">"id"</span>: 45120398417031,
+        <span class="k">"title"</span>: <span class="s">"Default Title"</span>,
+        <span class="k">"sku"</span>: <span class="s">"SLV-PJT-01"</span>,
+        <span class="k">"price"</span>: 2540000,
+        <span class="k">"inventory_quantity"</span>: 5
+      }
+    ]
+  }
+]</pre>
+    </div>
+
+    <h3>Sample response &mdash; every product stored</h3>
+    <p style="font-size:12.5px;color:var(--ink-soft)">The answer to the request above.</p>
     <div class="codeblock">
       <div class="bar">201 Created</div>
 <pre>{
   <span class="k">"success"</span>: true,
-  <span class="k">"stagingProductNumber"</span>: <span class="s">"SP-12"</span>,
-  <span class="k">"stagingProductId"</span>: <span class="s">"a0eh2000000AbCdEAK"</span>,
-  <span class="k">"shopifyProductId"</span>: <span class="s">"8412036579457"</span>,
-  <span class="k">"variantCount"</span>: 2,
-  <span class="k">"message"</span>: <span class="s">"Product received and stored as SP-12 with 2 variants."</span>
+  <span class="k">"total"</span>: 3,
+  <span class="k">"stored"</span>: 3,
+  <span class="k">"failed"</span>: 0,
+  <span class="k">"message"</span>: <span class="s">"3 of 3 products stored."</span>,
+  <span class="k">"results"</span>: [
+    {
+      <span class="k">"index"</span>: 0,
+      <span class="k">"success"</span>: true,
+      <span class="k">"stagingProductId"</span>: <span class="s">"a0eh2000000AbCdEAK"</span>,
+      <span class="k">"stagingProductNumber"</span>: <span class="s">"SP-12"</span>,
+      <span class="k">"shopifyProductId"</span>: <span class="s">"8412036579459"</span>,
+      <span class="k">"variantCount"</span>: 2,
+      <span class="k">"message"</span>: <span class="s">"Product received and stored as SP-12 with 2 variants."</span>
+    },
+    {
+      <span class="k">"index"</span>: 1,
+      <span class="k">"success"</span>: true,
+      <span class="k">"stagingProductId"</span>: <span class="s">"a0eh2000000AbCeEAK"</span>,
+      <span class="k">"stagingProductNumber"</span>: <span class="s">"SP-13"</span>,
+      <span class="k">"shopifyProductId"</span>: <span class="s">"8412036579460"</span>,
+      <span class="k">"variantCount"</span>: 1,
+      <span class="k">"message"</span>: <span class="s">"Product received and stored as SP-13 with 1 variant."</span>
+    },
+    {
+      <span class="k">"index"</span>: 2,
+      <span class="k">"success"</span>: true,
+      <span class="k">"stagingProductId"</span>: <span class="s">"a0eh2000000AbCfEAK"</span>,
+      <span class="k">"stagingProductNumber"</span>: <span class="s">"SP-14"</span>,
+      <span class="k">"shopifyProductId"</span>: <span class="s">"8412036579461"</span>,
+      <span class="k">"variantCount"</span>: 1,
+      <span class="k">"message"</span>: <span class="s">"Product received and stored as SP-14 with 1 variant."</span>
+    }
+  ]
 }</pre>
     </div>
 
-    <p style="font-size:12.5px;color:var(--ink-soft)"><code>stagingProductId</code> and <code>stagingProductNumber</code> identify the Salesforce record; keep them in your logs. <code>variantCount</code> is the number of Staging Product Variant records created. <code>shopifyProductId</code> echoes the <code>id</code> you sent, as text.</p>
+    <h3>Sample response &mdash; some products rejected</h3>
+    <p style="font-size:12.5px;color:var(--ink-soft)">The answer to the file <code>Product_Sample_Bulk_With_Error.json</code>: the valid products are stored, each rejected one is named with the reason.</p>
+    <div class="codeblock">
+      <div class="bar">207 Multi-Status</div>
+<pre>{
+  <span class="k">"success"</span>: false,
+  <span class="k">"total"</span>: 2,
+  <span class="k">"stored"</span>: 1,
+  <span class="k">"failed"</span>: 1,
+  <span class="k">"errorCode"</span>: <span class="s">"RECORDS_REJECTED"</span>,
+  <span class="k">"message"</span>: <span class="s">"1 of 2 products stored. 1 rejected: see results."</span>,
+  <span class="k">"results"</span>: [
+    {
+      <span class="k">"index"</span>: 0,
+      <span class="k">"success"</span>: true,
+      <span class="k">"stagingProductId"</span>: <span class="s">"a0eh2000000AbCdEAK"</span>,
+      <span class="k">"stagingProductNumber"</span>: <span class="s">"SP-15"</span>,
+      <span class="k">"shopifyProductId"</span>: <span class="s">"8412036579468"</span>,
+      <span class="k">"variantCount"</span>: 1,
+      <span class="k">"message"</span>: <span class="s">"Product received and stored as SP-15 with 1 variant."</span>
+    },
+    {
+      <span class="k">"index"</span>: 1,
+      <span class="k">"success"</span>: false,
+      <span class="k">"shopifyProductId"</span>: <span class="s">"8412036579469"</span>,
+      <span class="k">"errorCode"</span>: <span class="s">"INVALID_NUMBER"</span>,
+      <span class="k">"message"</span>: <span class="s">"variants[1].price must be a number, but \"costly\" was sent."</span>,
+      <span class="k">"field"</span>: <span class="s">"variants[1].price"</span>,
+      <span class="k">"httpStatus"</span>: 400
+    }
+  ]
+}</pre>
+    </div>
+
+    <div class="tbl">
+      <table>
+        <thead><tr><th>Key</th><th>Present</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td class="fld">success</td><td>always</td><td><code>true</code> only when every product of the call was stored</td></tr>
+          <tr><td class="fld">total, stored, failed</td><td>always</td><td>How many products were sent, stored and rejected</td></tr>
+          <tr><td class="fld">errorCode</td><td>when failed is above 0</td><td>Always <code>RECORDS_REJECTED</code>; the reason of each rejected product is in its own result</td></tr>
+          <tr><td class="fld">results[].index</td><td>always</td><td>Position of the product in the array sent, counted from 0</td></tr>
+          <tr><td class="fld">results[].success</td><td>always</td><td>Whether that product was stored</td></tr>
+          <tr><td class="fld">results[].stagingProductId, stagingProductNumber</td><td>stored products</td><td>The Salesforce record; keep them in your logs</td></tr>
+          <tr><td class="fld">results[].shopifyProductId</td><td>when the product had an <code>id</code></td><td>The <code>id</code> you sent, as text</td></tr>
+          <tr><td class="fld">results[].variantCount</td><td>stored products</td><td>The number of Staging Product Variant records created for that product</td></tr>
+          <tr><td class="fld">results[].errorCode, message, field, httpStatus</td><td>rejected products</td><td>Why that product was rejected; <code>field</code> names the property at fault. The codes are listed in the Error responses section</td></tr>
+        </tbody>
+      </table>
+    </div>
 
     <h3>HTTP status codes</h3>
     <div class="tbl">
       <table>
         <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
         <tbody>
-          <tr><td class="code-200">201 Created</td><td>Product stored &mdash; <code>stagingProductId</code> returned</td></tr>
-          <tr><td class="code-4xx">400 Bad Request</td><td>Malformed JSON, missing <code>id</code>, a value of the wrong type, an unreadable timestamp, or a value too long. Nothing is stored; fix the payload and send again</td></tr>
+          <tr><td class="code-200">201 Created</td><td>Every product of the call stored</td></tr>
+          <tr><td class="code-4xx">207 Multi-Status</td><td>Some products stored, some rejected. Read <code>results</code>, correct the products with <code>"success": false</code> and send only those again</td></tr>
+          <tr><td class="code-4xx">400 Bad Request</td><td>No product stored: the body is not a valid JSON array, the array is empty or has more than 100 products, or every product was rejected. Fix the payload and send again</td></tr>
           <tr><td class="code-4xx">401 Unauthorized</td><td>Missing or expired Bearer token &mdash; re-authenticate and retry once</td></tr>
-          <tr><td class="code-4xx">500 Server Error</td><td>Salesforce could not save the record &mdash; safe to retry</td></tr>
+          <tr><td class="code-4xx">500 Server Error</td><td>No product stored, and Salesforce could not save at least one of them &mdash; safe to retry</td></tr>
         </tbody>
       </table>
     </div>
@@ -861,34 +1032,42 @@ grant_type=client_credentials
   <section>
     <h2><span class="num">07</span>Error responses</h2>
     <hr class="sect-rule">
-    <p>Every error raised by the endpoint uses the same JSON shape as the Lead and Customer APIs. <code>field</code> names the Shopify property at fault and is left out when the problem is the whole body. When a call is rejected, nothing from it is stored.</p>
+    <p>There are two kinds of error.</p>
+    <p><strong>The whole call is rejected</strong> when the body cannot be read as a list of products, the array is empty, or it has more than 100 products. Nothing is stored and the answer is the body below, the same JSON shape as the Lead API.</p>
 
     <div class="codeblock">
       <div class="bar">400 Bad Request</div>
 <pre>{
   <span class="k">"success"</span>: false,
-  <span class="k">"errorCode"</span>: <span class="s">"INVALID_NUMBER"</span>,
-  <span class="k">"message"</span>: <span class="s">"price must be a number, but \"₹1,250\" was sent."</span>,
-  <span class="k">"field"</span>: <span class="s">"price"</span>,
+  <span class="k">"errorCode"</span>: <span class="s">"TOO_MANY_RECORDS"</span>,
+  <span class="k">"message"</span>: <span class="s">"101 products were sent in one call; at most 100 are accepted. Nothing was saved."</span>,
   <span class="k">"httpStatus"</span>: 400
 }</pre>
     </div>
+
+    <p><strong>One product of the array is rejected</strong> when it has no <code>id</code> or carries a value that cannot be stored. The other products are still stored. The rejected product appears in <code>results</code> with <code>"success": false</code>, its <code>errorCode</code>, <code>message</code>, <code>field</code> (the Shopify property at fault) and <code>httpStatus</code>, as in the 207 sample above; the call answers <code>RECORDS_REJECTED</code> at the top.</p>
 
     <div class="tbl">
       <table>
         <thead><tr><th>Error code</th><th>HTTP</th><th>When it occurs</th><th>Example message</th></tr></thead>
         <tbody>
-          <tr><td class="api">INVALID_JSON</td><td class="code-4xx">400</td><td>The body is empty, is not valid JSON, or is not one JSON object (for example an array of products)</td><td>Request body must be one product as a JSON object (one product per call).</td></tr>
-          <tr><td class="api">MISSING_REQUIRED_FIELD</td><td class="code-4xx">400</td><td><code>id</code> of the product or of a variant is missing, <code>null</code> or blank</td><td>variants[1].id is required: the Shopify variant ID.</td></tr>
+          <tr><td class="api">TOO_MANY_RECORDS</td><td class="code-4xx">400</td><td>Whole call: more than 100 products in the array, or more than 9,900 products and variants together</td><td>101 products were sent in one call; at most 100 are accepted. Nothing was saved.</td></tr>
+          <tr><td class="api">INVALID_JSON</td><td class="code-4xx">400</td><td>Whole call: the body is empty, is not valid JSON, or the array is empty. One product: an entry of the array is not a JSON object</td><td>The list of products is empty. Send at least one product.</td></tr>
+          <tr><td class="api">RECORDS_REJECTED</td><td class="code-4xx">207 / 400 / 500</td><td>Top of the answer when at least one product of the array was rejected. <span class="code-4xx">207</span> when others were stored, <span class="code-4xx">400</span> when none was, <span class="code-4xx">500</span> when none was and a save failed</td><td>1 of 3 products stored. 2 rejected: see results.</td></tr>
+          <tr><td class="api">MISSING_REQUIRED_FIELD</td><td class="code-4xx">400</td><td>One product: <code>id</code> of the product or of a variant is missing, <code>null</code> or blank</td><td>variants[1].id is required: the Shopify variant ID.</td></tr>
           <tr><td class="api">INVALID_TYPE</td><td class="code-4xx">400</td><td>An object or array was sent for a text property, <code>variants</code> is not an array, or an entry of it is not an object</td><td>type must be text, but an object or array was sent.</td></tr>
           <tr><td class="api">INVALID_NUMBER</td><td class="code-4xx">400</td><td>A number property carries something that is not a number</td><td>price must be a number, but "&#8377;1,250" was sent.</td></tr>
           <tr><td class="api">INVALID_BOOLEAN</td><td class="code-4xx">400</td><td>A true/false property carries something other than <code>true</code> / <code>false</code></td><td>available must be true or false, but "yes" was sent.</td></tr>
           <tr><td class="api">INVALID_DATE</td><td class="code-4xx">400</td><td><code>created_at</code>, <code>published_at</code> or a variant&rsquo;s <code>next_incoming_date</code> is not a timestamp with a time zone</td><td>created_at must be a timestamp with a time zone, such as 2026-11-17T10:30:00+05:30, but "2026-10-05 11:20:45" was sent.</td></tr>
           <tr><td class="api">INVALID_VALUE</td><td class="code-4xx">400</td><td>A variant&rsquo;s <code>inventory_policy</code> is not <code>continue</code> or <code>deny</code></td><td>variants[0].inventory_policy must be one of: continue, deny; but "Deny" was sent.</td></tr>
           <tr><td class="api">VALUE_TOO_LONG</td><td class="code-4xx">400</td><td>A value is longer than its field in section 04, or a number is too large</td><td>images is 148351 characters long; at most 131072 can be stored.</td></tr>
-          <tr><td class="api">DML_EXCEPTION</td><td class="code-4xx">500</td><td>Salesforce could not save the record</td><td>The Salesforce error text</td></tr>
+          <tr><td class="api">DML_EXCEPTION</td><td class="code-4xx">500</td><td>One product: Salesforce could not save the record</td><td>The Salesforce error text</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <div class="note">
+      <p><span class="lbl">Where each code appears.</span> <code>TOO_MANY_RECORDS</code> and the whole-call form of <code>INVALID_JSON</code> are the answer to the call. <code>RECORDS_REJECTED</code> is at the top of a list answer. Every other code is reported inside <code>results</code>, for the product it belongs to.</p>
     </div>
 
     <div class="note">
@@ -900,18 +1079,19 @@ grant_type=client_credentials
   <section>
     <h2><span class="num">08</span>Testing in Postman</h2>
     <hr class="sect-rule">
-    <p>Import <code>ShreeHari_Product_API.postman_collection.json</code>. It holds the token call, the three sample requests from section 06, and one request that shows a 400 error.</p>
+    <p>Import <code>ShreeHari_Product_API.postman_collection.json</code>. It holds the token call, the sample requests, a call with several products, a call where one product is rejected, and a call over the limit of 100. Every request body is a JSON array.</p>
     <ol class="steps">
       <li>Open the collection&rsquo;s <em>Variables</em> tab and fill in <code>client_id</code> and <code>client_secret</code> &mdash; the same Consumer Key and Secret as for the Lead API. <code>instance_url</code> is already set to UAT.</li>
       <li>Send <strong>1. Get Access Token</strong>. It saves <code>access_token</code> into the collection automatically.</li>
-      <li>Send <strong>2. Send Product &mdash; suggested form</strong>. A <span class="code-200">201</span> with a <code>stagingProductNumber</code> means the product is in Salesforce.</li>
-      <li>Try the other requests. <strong>5. Error &mdash; missing id</strong> should come back <span class="code-4xx">400 MISSING_REQUIRED_FIELD</span> with nothing stored.</li>
+      <li>Send <strong>2. Send Product &mdash; suggested form</strong>. A <span class="code-200">201</span> with a <code>stagingProductNumber</code> in <code>results</code> means the product is in Salesforce.</li>
+      <li>Try the other requests. <strong>5. Error &mdash; missing id</strong> should come back <span class="code-4xx">400</span> with <code>MISSING_REQUIRED_FIELD</code> in <code>results</code> and nothing stored. <strong>Send several products, one rejected</strong> should come back <span class="code-4xx">207</span>.</li>
     </ol>
-    <p>To test your own data, paste a Shopify product JSON into the body of request 2. The sample files can also be sent as they are.</p>
+    <p>To test your own data, paste your Shopify products as a JSON array, <code>[ {&hellip;}, {&hellip;} ]</code>, into the body of request 2. The sample files can also be sent as they are.</p>
   </section>
 
   <footer>
-    Prepared by Halsa Global for Shree Hari Jewellers &mdash; Draft v1.0, 18 November 2026.<br>
-    Property names follow the Shopify Liquid <code>product</code> object (shopify.dev/docs/api/liquid/objects/product) and the objects it contains, as read on 18 November 2026. Field types and lengths were read from the Shree Hari UAT sandbox on 18 November 2026, and the three sample files and every error in section 07 were sent to the UAT endpoint before publication.
+    Prepared by Halsa Global for Shree Hari Jewellers &mdash; Draft v1.1, 30 November 2026.<br>
+    Property names follow the Shopify Liquid <code>product</code> object (shopify.dev/docs/api/liquid/objects/product) and the objects it contains, as read on 18 November 2026. Field types and lengths were read from the Shree Hari UAT sandbox on 18 November 2026, and the three sample files and every error in section 07 were sent to the UAT endpoint before publication.<br>
+    v1.1: a call now carries a list of products as a JSON array. The list samples and the answers in this document were sent to the UAT endpoint on 30 November 2026.
   </footer>
 </div>

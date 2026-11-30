@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Shopify_Updated_At__c</fullName>
+    <description>When the product was last changed in Shopify (updated_at), as of the latest push applied. A push with an older time is not applied.</description>
+    <externalId>false</externalId>
+    <inlineHelpText>Shopify product.updated_at</inlineHelpText>
+    <label>Shopify Updated At</label>
+    <required>false</required>
+    <trackHistory>false</trackHistory>
+    <type>DateTime</type>
+</CustomField>

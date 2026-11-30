@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Net_Weight__c</fullName>
+    <description>Net weight of the variant, from the Shopify variant metafield custom.net_weight.</description>
+    <externalId>false</externalId>
+    <inlineHelpText>Shopify variant.metafields.custom.net_weight</inlineHelpText>
+    <label>Net Weight</label>
+    <precision>16</precision>
+    <required>false</required>
+    <scale>4</scale>
+    <trackHistory>false</trackHistory>
+    <type>Number</type>
+    <unique>false</unique>
+</CustomField>
