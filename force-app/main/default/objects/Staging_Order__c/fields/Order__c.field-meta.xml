@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Order__c</fullName>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <description>The Order this staging order became, filled when it is Processed.</description>
+    <label>Order</label>
+    <referenceTo>Order</referenceTo>
+    <relationshipLabel>Staging Orders</relationshipLabel>
+    <relationshipName>Staging_Orders</relationshipName>
+    <required>false</required>
+    <type>Lookup</type>
+</CustomField>

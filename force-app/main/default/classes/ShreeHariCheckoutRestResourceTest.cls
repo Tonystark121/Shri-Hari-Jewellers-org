@@ -619,8 +619,8 @@ private class ShreeHariCheckoutRestResourceTest {
     }
 
     @IsTest
-    static void refusesABodyThatIsNotAnObject() {
-        assertError(post('[1, 2]'), 400, 'INVALID_JSON', null);
+    static void refusesABodyThatIsNotAnObjectOrArray() {
+        assertError(post('"checkout"'), 400, 'INVALID_JSON', null);
     }
 
     @IsTest
@@ -670,5 +670,135 @@ private class ShreeHariCheckoutRestResourceTest {
         Map<String, Object> payload = event();
         part(payload, 'user').put('user_id', 'x'.repeat(256));
         assertError(post(JSON.serialize(payload)), 400, 'VALUE_TOO_LONG', 'data.user.user_id');
+    }
+
+    // =====================================================================
+    // A batch: an array of events, one result each, in order
+    // =====================================================================
+
+    /** Posts an array of events and returns the one-result-per-event answer. */
+    private static List<Object> postBatch(String body) {
+        RestRequest request = new RestRequest();
+        request.requestURI = RESOURCE_URI;
+        request.httpMethod = 'POST';
+        request.addHeader('Content-Type', 'application/json');
+        request.requestBody = Blob.valueOf(body);
+        RestContext.request = request;
+        RestContext.response = new RestResponse();
+
+        Test.startTest();
+        ShreeHariCheckoutRestResource.receiveCheckout();
+        Test.stopTest();
+
+        Assert.areEqual(
+            200, RestContext.response.statusCode,
+            'A processed batch answers 200: ' + RestContext.response.responseBody.toString()
+        );
+        return (List<Object>) JSON.deserializeUntyped(RestContext.response.responseBody.toString());
+    }
+
+    private static Map<String, Object> item(List<Object> results, Integer position) {
+        return (Map<String, Object>) results[position];
+    }
+
+    /** A second person's event, so a batch holds two different customers. */
+    private static Map<String, Object> secondEvent() {
+        Map<String, Object> payload = event();
+        part(payload, 'user').put('contact', '+919812345678');
+        part(payload, 'user').put('email', 'rohit@example.com');
+        part(payload, 'user').put('first_name', 'Rohit');
+        part(payload, 'user').put('last_name', 'Verma');
+        part(payload, 'user').put('user_id', 'cust_rohit1');
+        return payload;
+    }
+
+    @IsTest
+    static void processesABatchOfEvents() {
+        Map<String, Object> broken = event();
+        part(broken, 'user').put('contact', '+4412345');
+
+        List<Object> results = postBatch(JSON.serialize(new List<Object>{ event(), secondEvent(), broken }));
+
+        Assert.areEqual(3, results.size(), 'One result per event: ' + results);
+        Assert.areEqual(true, item(results, 0).get('success'), 'First event: ' + item(results, 0));
+        Assert.areEqual('CREATED', item(results, 0).get('action'));
+        Assert.areEqual(true, item(results, 1).get('success'), 'Second event: ' + item(results, 1));
+        Assert.areEqual('CREATED', item(results, 1).get('action'));
+        Assert.areEqual(false, item(results, 2).get('success'), 'Third event failed alone: ' + item(results, 2));
+        Assert.areEqual('INVALID_PHONE', item(results, 2).get('errorCode'));
+        Assert.areEqual('data.user.contact', item(results, 2).get('field'));
+        Assert.areEqual(400, item(results, 2).get('httpStatus'));
+
+        Map<Id, Lead> saved = new Map<Id, Lead>([SELECT Id, LastName, Company, Status FROM Lead WITH SYSTEM_MODE]);
+        Assert.areEqual(2, saved.size(), 'The two good events made Leads');
+        Lead first = saved.get((Id) item(results, 0).get('leadId'));
+        Assert.areEqual('Sharma', first.LastName, 'leadId points at its own event\'s Lead');
+        Assert.areEqual(first.Company, item(results, 0).get('company'), 'Company returned as saved');
+        Assert.areEqual('Verma', saved.get((Id) item(results, 1).get('leadId')).LastName);
+        Assert.areEqual(
+            1,
+            [SELECT COUNT() FROM Integration_Log__c WHERE API_Name__c = 'Abandoned Checkout' WITH SYSTEM_MODE],
+            'The failed event is logged'
+        );
+    }
+
+    @IsTest
+    static void aBatchRaisesEnquiriesAndReportsDuplicates() {
+        Account household = new Account(Name = 'Sharma Family', Phone = '9876543210');
+        insert household;
+        Lead openLead = new Lead(LastName = 'Verma', Phone = '9812345678', Description = 'Gold ring');
+        insert openLead;
+
+        List<Object> results = postBatch(JSON.serialize(new List<Object>{ event(), secondEvent() }));
+
+        Assert.areEqual(2, results.size(), 'One result per event: ' + results);
+        Assert.areEqual('ENQUIRY_CREATED', item(results, 0).get('action'), 'An existing customer: ' + item(results, 0));
+        Assert.areEqual(household.Id, item(results, 0).get('accountId'));
+        Assert.areEqual('DUPLICATE_LEAD', item(results, 1).get('action'), 'An open Lead: ' + item(results, 1));
+        Assert.areEqual(openLead.Id, item(results, 1).get('leadId'));
+
+        Assert.areEqual(1, [SELECT COUNT() FROM Case WITH SYSTEM_MODE], 'The enquiry');
+        Assert.areEqual(1, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'No new Lead');
+        Assert.areEqual('Gold ring', [SELECT Description FROM Lead WITH SYSTEM_MODE].Description, 'The open Lead is not updated');
+    }
+
+    @IsTest
+    static void refusesTheSecondEventForTheSamePersonInOneBatch() {
+        LeadTriggerHandler.applyInsertRulesInTests = true;
+
+        List<Object> results = postBatch(JSON.serialize(new List<Object>{ event(), event() }));
+
+        Assert.areEqual(2, results.size(), 'One result per event: ' + results);
+        Assert.areEqual(true, item(results, 0).get('success'), 'First event: ' + item(results, 0));
+        Assert.areEqual('CREATED', item(results, 0).get('action'));
+        Assert.areEqual(false, item(results, 1).get('success'), 'Second event refused: ' + item(results, 1));
+        String message = (String) item(results, 1).get('message');
+        Assert.isTrue(message.contains('Same phone'), 'The in-save duplicate is named: ' + message);
+        Assert.areEqual(1, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'One Lead for the one person');
+    }
+
+    @IsTest
+    static void answersEachArrayElementThatIsNotAnObject() {
+        List<Object> results = postBatch('[1, 2]');
+
+        Assert.areEqual(2, results.size(), 'One result per element');
+        for (Object element : results) {
+            Map<String, Object> failure = (Map<String, Object>) element;
+            Assert.areEqual(false, failure.get('success'), 'Failed: ' + failure);
+            Assert.areEqual('INVALID_JSON', failure.get('errorCode'));
+            Assert.areEqual(400, failure.get('httpStatus'));
+        }
+        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'No Lead');
+        Assert.areEqual(0, [SELECT COUNT() FROM Case WITH SYSTEM_MODE], 'No Case');
+    }
+
+    @IsTest
+    static void refusesABatchBeyondTheLimit() {
+        List<Object> events = new List<Object>();
+        for (Integer i = 0; i <= ShreeHariCheckoutRestResource.MAX_RECORDS; i++) {
+            events.add(event());
+        }
+
+        assertError(post(JSON.serialize(events)), 400, 'PAYLOAD_TOO_LARGE', null);
     }
 }

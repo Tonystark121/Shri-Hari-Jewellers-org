@@ -1,123 +1,282 @@
 # Shopify Order → Order and Order Products
 
-How a Shopify order received by Salesforce becomes an Order with its Order Products, scenario by scenario.
+How a Shopify order received by Salesforce becomes an Order with its Order Products, and how loyalty moves from Purchase Record to Order.
 
 | | |
 |---|---|
 | Source | Staging Order (`Staging_Order__c`), filled by the order API `POST /shreehari/v1/orders` |
-| Result | Order + Order Product (`OrderItem`) |
-| Last updated | 2026-11-25 |
-| State | **Draft proposal. Not yet discussed or decided. Nothing is built.** |
+| Result | Order + Order Product (`OrderItem`). Loyalty points, Last 12 Month Spend, tier and CLV are calculated from Orders. |
+| Processed by | Apex batch `ShopifyOrderSyncBatch` |
+| Last updated | 2026-12-01 |
+| State | Phases 1 to 3 built locally and validated against UAT with 164 automated tests. **Not deployed.** Phases 4 and 5 not built. |
 
 Related documents: [Customer](Shopify_Customer_To_Account_Contact.md), [Product](Shopify_Product_To_Product2_PriceBook.md).
 
-**How to read the Status column:** *Proposed* is a recommendation waiting for a decision. *Open (D-n)* depends on decision D-n in section 2.
-
-Agreed so far:
-
-- Customers are loaded first, then products, then orders, so that each order can be attached to its customer.
-- Shopify orders are stored as standard Order and Order Product, not custom objects (decided 2026-11-25). An Order needs an Account, and an Order Product needs a Product with a Standard Price Book entry.
-- One Product is one Shopify variant, priced in the Standard Price Book (see the product document).
+**How to read the Status column:** *Agreed* is a decision taken. *Assumed* is how it will be built unless changed. *Later* is out of this phase.
 
 ---
 
-## 1. Facts found in the data
+## 1. The design in short
 
-| # | Fact | Why it matters |
+1. Order and Order Product are the only record of a purchase. Purchase Record and Purchase Line Item are retired.
+2. A Shopify order is created in Salesforce only when it is **paid** or **partially paid**. Such an order always has a customer and its products.
+3. Payment is kept in its own field, **Payment Status**. Order Status stays Draft / Activated.
+4. Loyalty points are earned **once, when the order is fully paid**, on the order's **total price**.
+5. Existing Purchase Records are not migrated. Orders start fresh.
+
+```
+   Shopify
+      │  POST /shreehari/v1/orders   (JSON array, 1 to 100 orders)
+      ▼
+  Staging Order (New)
+      │  ShopifyOrderSyncBatch
+      │   • skip unless paid / partially_paid
+      │   • find customer → Account + Contact
+      │   • find each product by variant id, then SKU
+      ▼
+  ORDER (Activated) + ORDER PRODUCTS
+      │  OrderTrigger → OrderTriggerHandler
+      │  when Payment Status becomes "paid" and Loyalty Processed At is empty
+      ▼
+  Gift voucher redemption · Loyalty points · Last 12 Month Spend, tier, CLV
+```
+
+---
+
+## 2. Decisions and assumptions
+
+### 2.1 Decisions taken
+
+| # | Decision | Date |
 |---|---|---|
-| F1 | Every API call creates a new staging record. The same Shopify order id is on several records. | The newest record for an order must win. |
-| F2 | Amounts arrive in paise: `11587500` means ₹1,15,875.00. | Every amount must be divided by 100. |
-| F3 | Only `id` is required by the API. Staging holds orders with no customer, no email, no phone, no date and no line items. | Each needs a defined outcome. |
-| F4 | Salesforce Order Status has two values, Draft and Activated. | Shopify's payment and delivery statuses need their own fields. |
-| F5 | Order has two record types, Draft Order (default) and Order. | One must be chosen. |
-| F6 | Loyalty points, Last 12 Month Spend and tier are calculated from bills (Transaction Records), not from Orders. | A Shopify order earns nothing unless a bill is also created. |
-| F7 | A discount code reduces the order total, not the line prices. In the sample the lines add up to ₹1,25,000.00 and the customer paid ₹1,15,875.00. | The standard Order Amount will not equal what the customer paid. |
+| A1 | Shopify orders are stored as standard Order and Order Product. | 2026-11-25 |
+| A2 | Loading order is customers, then products, then orders. | 2026-11-24 |
+| A3 | Every change to an order sends the full order again (confirmed by the Shopify team). The same order arrives several times with different statuses. | 2026-11-27 |
+| A4 | Products and variants are always sent with a SKU; a paid order always has a customer (confirmed by the Shopify team). | 2026-11-27 |
+| A5 | The staging orders already in UAT are skipped: their products have no SKU. | 2026-11-27 |
+| A6 | Order and Order Product are the single source of truth for purchases. Purchase Record and Purchase Line Item are no longer used. | 2026-11-30 |
+| A7 | Only orders with payment status `paid` or `partially_paid` are processed. | 2026-11-30 |
+| A8 | Payment status is a field on the Order, not an Order Status value. | 2026-11-30 |
+| A9 | The loyalty logic moves from Purchase Record to Order. | 2026-11-30 |
+| A10 | Existing Purchase Records and Purchase Line Items are not migrated. Fresh start. | 2026-11-30 |
+| A11 | Loyalty points are earned only when the order is fully paid. A partly paid order earns nothing until then. | 2026-11-30 |
+| A12 | Points are earned on the order's total price. | 2026-11-30 |
+| A13 | Refunds and cancellations are not handled in this phase. | 2026-11-30 |
+| A14 | An order line whose product is not found in Salesforce fails the whole order. | 2026-11-30 |
+| A15 | POS orders are not part of this phase. POS will later send a similar order structure. | 2026-11-30 |
+| A16 | The managed package `HIC_ShopifySync` and its fields on Order are not used. | 2026-11-17 |
 
----
+### 2.1a Decisions taken during the phase 1 build (2026-12-01)
 
-## 2. Decisions needed
-
-| ID | Decision | Options (recommended first) |
+| # | Decision | Date |
 |---|---|---|
-| D-1 | Does a paid Shopify order count for loyalty points, Last 12 Month Spend and tier? | **A. Not in this phase; add the bill in the next phase.** B. Yes now: one bill per paid order. |
-| D-2 | The buyer matches an open Lead. | **A. Convert the Lead into the order's Account.** B. Leave the Lead as it is. |
-| D-3 | The order's customer is not in Salesforce (customer not loaded yet, or guest checkout). | **A. Create the Account and Contact from the order's own details.** B. Fail the order until the customer is loaded. |
-| D-4 | An order line's product is not in Salesforce. | **A. Create the product from the line's own details.** B. Fail the order until the product is loaded. |
-| D-5 | Order record type. | **A. Order.** B. Draft Order. |
-| D-6 | Confirmation that all amounts are always sent in paise. | To confirm with the sender. |
-| D-7 | Discount codes and gift card lines: any link to Gift Vouchers? | **A. No link in this phase.** B. Redeem the matching Gift Voucher. |
+| A17 | Lead conversion saves the bill as an Activated Order with one Order Product per product picked, instead of a Purchase Record with Purchase Line Items. Deployed together with phase 2, so conversions never lose loyalty. | 2026-12-01 |
+| A18 | At least one product is required to convert a Lead (an Order cannot be activated without a product). | 2026-12-01 |
+| A19 | The Unit Price of a converted line comes from the product's Standard Price Book entry. The SKU Searcher offers only products that came from Shopify (they carry a Shopify Product Id and always have a price); a product without a price fails the conversion with a clear message. | 2026-12-01 |
+| A20 | Order Settings are left as they are. No negative quantity. | 2026-12-01 |
+| A21 | Payment status is kept in the new Payment Status field; Order Status keeps only Draft and Activated. No partially_paid Order Status value. | 2026-11-30 |
+
+### 2.1b Choices made during the phase 3 build (2026-12-02, reported, not yet confirmed)
+
+| # | Choice |
+|---|---|
+| B1 | A Skipped row carries no text in Processing Error; the status and Processed At tell the story. |
+| B2 | Product fallback by SKU: the unique Product SKU field first; then Product Code only when exactly one product carries it - two products sharing a code fail the order naming the SKU. |
+| B3 | Line price: `final_price` ÷ 100; `price` when it is missing; an unpriced line is saved at ₹0. Line tax is the sum of the line's tax lines. |
+| B4 | A line whose product changed on a later push is replaced (deleted and recreated), because a saved line's price book entry cannot change. |
+| B5 | The Order's owner is the user the batch runs as. |
+| B6 | Payment Gateway holds the distinct gateway names of `transactions`; Discount Codes holds only `discount_code` titles, not automatic discounts. |
+| B7 | Against an existing Order, a row without `updated_at` is applied (nothing to compare); the Shopify team is asked to always send it (SH-8). |
+| B8 | The schedule runs at :10, :25, :40 and :55, after the customer (:00) and product (:05) jobs. |
+
+### 2.2 Assumptions
+
+How it will be built unless changed.
+
+| # | Assumption |
+|---|---|
+| S1 | An order that arrives as `refunded`, `partially_refunded`, or with `cancelled` true, is Skipped: no Order is created and an existing Order is not changed (decision A13). |
+| S2 | The Order is saved as Draft, its lines are added, then it is Activated. Record type is "Order". |
+| S3 | A customer that cannot be found fails the order. The customer is looked up by Shopify customer id on the Contact, then by the order's phone and email with the customer matching rules. |
+| S4 | A product is looked up by Shopify variant id, then by SKU. |
+| S5 | Unit Price of a line is the line's `final_price` ÷ 100 (the price after line discounts). Quantity is the line's `quantity`. |
+| S6 | Bill Amount and Net Amount are `total_price` ÷ 100. No voucher and no points redeemed are read from a Shopify order. |
+| S7 | Order Start Date is the date of `created_at` in India time. Purchase Date keeps the date and time. |
+| S8 | When several staging rows for one order wait in the same run, the newest row decides (by `updated_at`, then by when it was received); the others are Skipped as superseded. When that newest row is not a sale (refunded, cancelled, pending), nothing is created - an older paid row never resurrects a sale Shopify has already undone. A row without `updated_at` loses to one that carries it. |
+| S9 | A row older than what is already on the Order (by `updated_at`) is Skipped. |
+| S10 | When a later payload changes the lines, the Order Products are updated, added or removed by Shopify line id. |
+| S11 | When the total of an order changes after its points were earned, the points are not recalculated. |
+| S12 | Staging holds amounts in paise exactly as Shopify sent them. The division by 100 happens in one place only: inside `ShopifyOrderSyncBatch`, when a staging order becomes an Order with its Order Products. Every amount on the Order itself is in rupees, and the loyalty, voucher, spend and CLV logic reads those rupee fields without converting anything. |
+| S13 | A failure writes the reason to Processing Error on the staging row; nothing is left half created. Setting the row back to New retries it. |
 
 ---
 
-## 3. Proposed handling
+## 3. What happens to each payload
 
-### 3.1 The order
-
-| ID | Scenario | Proposed handling | Status |
-|---|---|---|---|
-| O-01 | New order | One Order under the buyer's Account, with the buyer's Contact as Bill To Contact. | Proposed |
-| O-02 | Same order sent again | The existing Order is updated: statuses, totals, addresses and lines. | Proposed |
-| O-03 | Order name (`#1042`), order number, confirmation number | Name → Order Name and Order Reference Number. The other two → new fields. | Proposed |
-| O-04 | Order date | Order Start Date = the date in India time. A new field keeps date and time. | Proposed |
-| O-05 | Order date missing | Order Start Date = the date Salesforce received it. | Proposed |
-| O-06 | Order Status | Saved as Draft, lines added, then Activated. | Proposed |
-| O-07 | Payment status, delivery status, cancellation | New fields on the Order holding Shopify's own values. | Proposed |
-| O-08 | Order not yet paid | Created like any other order. | Proposed |
-| O-09 | Order cancelled | The Order is kept and marked cancelled, with date and reason. It is not deleted. | Proposed |
-| O-10 | Refund | Payment status and Total Refunded are updated. Lines are not changed. | Proposed |
-| O-11 | Billing and shipping address | Order Billing Address and Shipping Address. | Proposed |
-| O-12 | Record type | See D-5. | Open (D-5) |
-| O-13 | Note, pick-up in store, payment gateway | Note → Description. Pick-up → checkbox. Gateway names → one text field. | Proposed |
-
-### 3.2 Amounts
-
-All values ÷ 100.
-
-| ID | Shopify value | Proposed handling | Status |
-|---|---|---|---|
-| O-20 | Discounts, subtotal, tax, shipping, duties, total, refunded | New currency fields on the Order with the same names. | Open (D-6) |
-| O-21 | Order Amount (standard) and what the customer paid | Order Amount is the sum of the lines. **Total Price is what the customer paid.** | Proposed |
-| O-22 | Discount codes | Code names in one text field. No voucher is redeemed. | Open (D-7) |
-
-### 3.3 The buyer
-
-| ID | Scenario | Proposed handling | Status |
-|---|---|---|---|
-| O-30 | The order's customer id is on a Contact | That Contact and its Account. | Proposed |
-| O-31 | Customer id not found | Matched by the order's email and phone, using the customer rules. | Proposed |
-| O-32 | No match at all | Account and Contact created from the order's details. | Open (D-3) |
-| O-33 | Guest checkout (no customer on the order) | Same as O-31 and O-32, without a Shopify customer id. | Open (D-3) |
-| O-34 | No customer, no email and no phone | The order is Failed: "no customer details". | Proposed |
-| O-35 | Buyer matches an open Lead | See D-2. | Open (D-2) |
-| O-36 | Buyer matches more than one Account | The order is Failed, naming the Accounts (same rule as customers). | Proposed |
-
-### 3.4 Order lines
-
-| ID | Scenario | Proposed handling | Status |
-|---|---|---|---|
-| O-40 | Normal line | One Order Product. Product found by variant id. Quantity and unit price (÷ 100) from the line. | Proposed |
-| O-41 | Variant id not found | Found by SKU. | Proposed |
-| O-42 | Product not in Salesforce | See D-4. | Open (D-4) |
-| O-43 | Line with no product (custom item, or product deleted in Shopify) | Linked to one fixed product, "Shopify Custom Item", with the line title in the description. | Proposed |
-| O-44 | Quantity 0 | No Order Product. | Proposed |
-| O-45 | Line discount, tax, title, SKU, variant | New fields on the Order Product, kept as sold. | Proposed |
-| O-46 | Line options such as engraving | Written into the line description. | Proposed |
-| O-47 | Order with no lines | Order created and left as Draft. | Proposed |
-| O-48 | Lines changed on a later call | Lines are matched by Shopify line id: updated, added or removed. | Proposed |
-| O-49 | Too many lines for one call | The API already rejects the call, so staging never holds a cut-off list. | Existing |
-| O-50 | Delivery tracking | Not copied in this phase. | Proposed |
-
-### 3.5 Loyalty
-
-| ID | Scenario | Proposed handling | Status |
-|---|---|---|---|
-| O-60 | Paid order and loyalty points, spend, tier | No effect in this phase. | Open (D-1) |
+| ID | Payload arrives as | Order in Salesforce | Loyalty | Status |
+|---|---|---|---|---|
+| O-01 | `pending`, `unpaid`, `authorized`, `voided`, `expired` | Not created. Staging row Skipped. | – | Agreed |
+| O-02 | `partially_paid`, order not yet in Salesforce | Created and Activated. Payment Status = partially_paid. | Nothing yet | Agreed |
+| O-03 | `paid`, order not yet in Salesforce | Created and Activated. Payment Status = paid. | Points earned once | Agreed |
+| O-04 | `paid`, order already in Salesforce as partially_paid | Updated. Payment Status = paid. | Points earned once | Agreed |
+| O-05 | Same order again, still `paid` (fulfilment change, edit) | Updated: statuses, addresses, amounts, lines. | Nothing; already earned | Assumed |
+| O-06 | `refunded`, `partially_refunded`, or `cancelled` true | Skipped. Existing Order not changed. | Nothing | Later |
+| O-07 | Customer not found | Failed: the reason names the customer id, phone and email looked for. | – | Assumed |
+| O-08 | A line's product not found | Failed: the reason names the line, its variant id and SKU. | – | Agreed |
+| O-09 | Order has no lines | Failed: an Order cannot be activated without products. | – | Assumed |
+| O-10 | Salesforce refuses a value | Failed with Salesforce's reason. Nothing is left half created. | – | Assumed |
+| O-11 | Existing test rows SO-0 to SO-9 | Skipped once, before the first run. | – | Agreed |
 
 ---
 
-## 4. Change log
+## 4. Loyalty on Order
+
+| Today (Purchase Record) | After (Order) |
+|---|---|
+| `TransactionRecordTrigger`, on insert | `OrderTrigger`, when Payment Status becomes `paid` and Loyalty Processed At is empty |
+| `LoyaltyEngine` reads Account, Net Amount, Points Redeemed, Purchase Date from the bill | Reads the same values from the Order |
+| `GiftVoucherRedemption` reads the voucher fields of the bill | Reads the same fields on the Order |
+| Last 12 Month Spend = sum of bill Amount in the last 365 days | Sum of Order Bill Amount, for Orders with Payment Status `paid`, by Purchase Date |
+| Nightly `ShreeHariTrailingSpendBatch` over bills | Over Orders |
+| CLV = roll-up of bill Net Amount on the Account | Maintained by the same code as Last 12 Month Spend (a roll-up over Orders is not expected to be available) |
+| Loyalty Transaction → Purchase Record | Loyalty Transaction → Order |
+
+Loyalty Processed At is stamped when points are earned, so an order sent again never earns twice.
+
+---
+
+## 5. Fields
+
+### Order
+
+| Field | Value | Standard or new |
+|---|---|---|
+| Account, Bill To Contact | The customer | Standard |
+| Order Name, Order Reference Number | `name` (`#1003`) | Standard |
+| Order Start Date | date of `created_at` | Standard |
+| Billing Address, Shipping Address | `billing_address`, `shipping_address` | Standard |
+| Description | `note` | Standard |
+| Price Book | Standard Price Book | Standard |
+| Status | Draft, then Activated | Standard |
+| Shopify Order Id (unique) | `id` | New |
+| Channel | Shopify (POS and Store later) | New |
+| Payment Status | `financial_status` | New |
+| Fulfillment Status | `fulfillment_status` | New |
+| Purchase Date | `created_at`, date and time | New |
+| Shopify Updated At | `updated_at` | New |
+| Bill Amount | `total_price` ÷ 100 | New |
+| Net Amount | Bill Amount − Voucher Discount − Points Redeemed | New |
+| Subtotal, Total Discounts, Tax, Shipping | the matching amounts ÷ 100 | New |
+| Discount Codes, Payment Gateway, Confirmation Number, Pickup In Store | from the payload | New |
+| Loyalty Processed At | set when points are earned | New |
+| Points Redeemed, Redeem Points | for store bills (phase 4) | New |
+| Gift Voucher, Voucher Code, Voucher Discount, Offer Type, Face Value, Discount %, Redemption Channel, Redeem Gift Voucher | for store bills (phase 4) | New |
+| Store, Payment Mode, Metal Type, Bill Number | for store and POS bills (phase 4) | New |
+
+### Order Product
+
+| Field | Value | Standard or new |
+|---|---|---|
+| Product, Price Book Entry | found by variant id, then SKU | Standard |
+| Quantity, Unit Price | `quantity`, `final_price` ÷ 100 | Standard |
+| Line Description | line `title` | Standard |
+| Shopify Line Item Id (unique) | line `id` | New |
+| SKU, Variant Title | line `sku`, `variant_title` | New |
+| Line Discount, Line Tax | from the line ÷ 100 | New |
+
+### Other
+
+| Object | Field |
+|---|---|
+| Loyalty Transaction | Order (lookup) |
+| Staging Order | Order (lookup), Processed At; Processing Status gets the value **Skipped** |
+
+---
+
+## 5a. Built in phase 1 (2026-12-01, not deployed)
+
+| Type | Name |
+|---|---|
+| Order fields (33) | `Shopify_Order_Id__c` (unique), `Channel__c`, `Payment_Status__c`, `Fulfillment_Status__c`, `Purchase_Date__c`, `Shopify_Updated_At__c`, `Bill_Amount__c`, `Net_Amount__c`, `Subtotal_Price__c`, `Total_Discounts__c`, `Tax_Price__c`, `Shipping_Price__c`, `Total_Refunded_Amount__c`, `Discount_Codes__c`, `Payment_Gateway__c`, `Confirmation_Number__c`, `Pickup_In_Store__c`, `Loyalty_Processed_At__c`, `Bill_Number__c` (unique), `POS_Reference_ID__c`, `Points_Redeemed__c`, `Redeem_Points__c`, `Gift_Voucher__c`, `Voucher_Code__c`, `Voucher_Discount__c`, `Voucher_Offer_Type__c`, `Voucher_Face_Value__c`, `Voucher_Discount_Percentage__c`, `Voucher_Redemption_Channel__c`, `Redeem_Gift_Voucher__c`, `Store__c`, `Payment_Mode__c`, `Metal_Type__c` |
+| Order validation rule | `No_Future_Purchase_Date` (same rule as the Purchase Record it replaces) |
+| Order Product fields (5) | `Shopify_Line_Item_Id__c` (unique), `SKU__c`, `Variant_Title__c`, `Line_Discount__c`, `Line_Tax__c` |
+| Staging Order | `Order__c`, `Processed_At__c`, Processing Status value **Skipped** |
+| Layouts | Order Layout (Bill, Loyalty and Voucher, Shopify sections), Order Product Layout, Staging Order Layout |
+| Lead conversion | `LeadConversionTransactionService` saves the bill as an Activated Order with Order Products priced from the Standard Price Book; Convert Lead flow builds Order Products and requires at least one; `SkuSearchController` offers only Shopify products |
+| Tests | `LeadConversionTransactionServiceTest` rewritten against Order (+3 new tests), `SkuSearchControllerTest` (+1) |
+
+**Deployment note.** The fields, layouts and Skipped status can go to UAT at any time. The conversion change (`LeadConversionTransactionService`, `Convert_Lead` flow, `SkuSearchController`) must go together with phase 2: until the Order trigger exists, a converted bill would earn no points and redeem no voucher. The record type on converted Orders is found by developer name `Order_Record` at run time; in UAT it comes from the HIC_ShopifySync package, and nothing breaks where none exists.
+
+## 5b. Built in phase 2 (2026-12-02, not deployed)
+
+The Purchase Record logic, moved to Order. Rules, figures and error messages are byte-identical to what runs in UAT today; only the source object changed.
+
+| Type | Name |
+|---|---|
+| New | `OrderTrigger`, `OrderTriggerHandler`: when an Order becomes **paid** (inserted paid, or updated to paid) and Loyalty Processed At is empty, it gets exactly what a bill got - figure checks and Net Amount, voucher check and redemption, loyalty points, Last 12 Month Spend and CLV - and is then stamped so it can never earn twice. The two spend figures then behave like the roll-up they replace: an edit that moves a sale's sums (amounts, date, household, payment status), a delete or an undelete recalculates Last 12 Month Spend and CLV in the same transaction. Points are never recalculated (S11). Every other save passes through untouched. |
+| Moved | `LoyaltyEngine` (ledger rows now link `Loyalty_Transaction__c.Order__c`), `GiftVoucherRedemption`, `ShreeHariTrailingSpendBatch` (paid Orders; Last 12 Month Spend only - its one nightly duty is ageing bills out of the 365-day window, which no record change announces; CLV never ages, so the trigger owns it entirely in real time) |
+| Replaced | `Account.CLV__c`: the roll-up over Purchase Records is deleted and recreated as a plain Currency field with the same name and place, rebuilt from paid Orders (one deploy, pre-destructive step in `manifest/orders-phase-1-2/`) |
+| Retired | `TransactionTriggerHandler` now refuses any new Purchase Record: "Purchase Records are retired: record the sale as an Order with its Order Products." The New Purchase screen will show this until phase 4 moves it. |
+| Fields | `Loyalty_Transaction__c.Order__c` |
+| Layouts | Account (resynced), Loyalty Transaction (+ Order) |
+| Permission set | `ShreeHari_CRM_User`: Order and Order Product access, the new fields, the Orders tab |
+| Tests | `OrderTriggerHandlerTest` (new); `LoyaltyEngineTest`, `GiftVoucherRedemptionTest`, `ShreeHariTrailingSpendBatchTest`, `TransactionTriggerHandlerTest` rewritten against Orders; the conversion test's loyalty assertions switched back on. 114 tests in all. |
+
+**Known behaviour kept on purpose** (same as today): the trigger-time spend recalc sums Bill Amount while the nightly batch sums Net Amount, so a bill with voucher or points shifts the figure slightly overnight. **Small cosmetic change:** a customer with no purchases shows a blank CLV instead of 0.
+
+## 5c. Built in phase 3 (2026-12-02, not deployed)
+
+| Type | Name |
+|---|---|
+| Apex class | `ShopifyOrderSyncBatch` (batch and schedulable) |
+| Apex test | `ShopifyOrderSyncBatchTest` (17 tests) |
+| Changed | `ShopifyCustomerSyncBatch`: its phone-matching form and address writer are now public, so orders are matched and addressed by the same rules as customers (no behaviour change) |
+| Manifest | `manifest/shopify-order-sync/` (phase 3 alone, once phases 1+2 are in UAT) |
+
+**Running it**
+
+- Once, by hand: `ShopifyOrderSyncBatch.run();`
+- Every 15 minutes: `ShopifyOrderSyncBatch.scheduleEvery15Minutes();` (four jobs named "Shopify Order Sync", at :10, :25, :40 and :55).
+
+**Before the first run:** set the pre-launch test rows SO-0 to SO-9 to Skipped (decision A5, their products have no SKU):
+
+```apex
+List<Staging_Order__c> old = [SELECT Id FROM Staging_Order__c WHERE Processing_Status__c = 'New'];
+for (Staging_Order__c row : old) { row.Processing_Status__c = 'Skipped'; row.Processed_At__c = System.now(); }
+update old;
+```
+
+## 6. Build sequence
+
+| Phase | What | Done when |
+|---|---|---|
+| 1. Foundation | Order and Order Product fields, page layouts, "Skipped" staging status | Fields are on the layouts in UAT |
+| 2. Loyalty on Order | `OrderTrigger`, `OrderTriggerHandler`; `LoyaltyEngine`, `GiftVoucherRedemption`, spend and CLV read Order; Loyalty Transaction linked to Order | All loyalty tests pass against Orders |
+| 3. Shopify orders | `ShopifyOrderSyncBatch` with the rules of section 3 | Paid and partly paid orders become Orders and earn points in UAT |
+| 4. Store entry points | New Purchase screen and lead conversion create Orders; POS through the order API | A store sale and an online sale look the same on the Account |
+| 5. Retire | Purchase Record and Purchase Line Item removed from the app; old trigger and classes removed | Nothing references the old objects |
+
+---
+
+## 7. Open points
+
+| # | Point | Needed for |
+|---|---|---|
+| P1 | Are there Purchase Records or loyalty points in production today? A fresh start leaves such points without a visible source. | Phase 5 |
+| P2 | Refunds and cancellations: what happens to the Order and to the points. | Later phase |
+| P3 | POS: how a POS order is told apart from a Shopify order, and which fields carry the store and bill number. | Phase 4 |
+| P4 | Returns from the store: negative order or refund on the original order. Negative quantities are switched off in UAT Order Settings. | Phase 4 |
+
+---
+
+## 8. Change log
 
 | Date | Change |
 |---|---|
 | 2026-11-24 | First draft. Nothing decided. |
-| 2026-11-25 | Standard Order and Order Product confirmed. Everything else is still a proposal. |
+| 2026-11-25 | Standard Order and Order Product confirmed. |
+| 2026-11-30 | Design agreed: Order as the single source of truth, paid and partly paid orders only, Payment Status as a field, loyalty moved to Order, fresh start, points once on full payment on the total price, refunds and cancellations later, missing product fails the order, POS later. Document rewritten. |
+| 2026-12-01 | Phase 1 built: Order and Order Product fields, layouts, Skipped status, and lead conversion moved from Purchase Record / Purchase Line Item to Order / Order Product (A17 to A21). Not deployed. |
+| 2026-12-02 | Phase 2 built: loyalty, voucher, spend and CLV moved from Purchase Record to Order; new Purchase Records refused; CLV recreated as a currency field. Validated with 114 tests. Not deployed. |
+| 2026-12-02 | Phase 3 built: `ShopifyOrderSyncBatch` turns paid and partly paid staging orders into Activated Orders with Order Products (the one place that divides paise by 100); S8 refined to newest-row-decides; choices B1 to B8 recorded. Validated with 164 tests across phases 1 to 3. Not deployed. |
+| 2026-12-02 | Real-time figures completed (user decision): `OrderTrigger` also handles edits, deletes and undeletes of paid orders - Last 12 Month Spend and CLV move in the same transaction, like the old roll-up; CLV removed from the nightly batch, which keeps only the 365-day window ageing. Points stay as earned (S11). |

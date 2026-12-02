@@ -37,7 +37,7 @@
         <storeOutputAutomatically>true</storeOutputAutomatically>
     </actionCalls>
     <actionCalls>
-        <description>Uses the picked customer Account or creates one, saves the bill on it and converts the Lead into it - all or nothing.</description>
+        <description>Uses the picked customer Account or creates one, saves the bill on it as an Activated Order with its Order Products and converts the Lead into it - all or nothing.</description>
         <name>Convert</name>
         <label>Convert Lead with Bill</label>
         <locationX>176</locationX>
@@ -64,9 +64,15 @@
             </value>
         </inputParameters>
         <inputParameters>
-            <name>bill</name>
+            <name>lines</name>
             <value>
-                <elementReference>Transaction_Record</elementReference>
+                <elementReference>Line_Items</elementReference>
+            </value>
+        </inputParameters>
+        <inputParameters>
+            <name>orderRecord</name>
+            <value>
+                <elementReference>Order_Record</elementReference>
             </value>
         </inputParameters>
         <inputParameters>
@@ -87,39 +93,11 @@
     <apiVersion>62.0</apiVersion>
     <areMetricsLoggedToDataCloud>false</areMetricsLoggedToDataCloud>
     <assignments>
-        <description>One Purchase Line Item on the bill and one Asset on the customer for the product: Product and Quantity from SKU Searcher.</description>
+        <description>One Asset on the customer for the product: Product and Quantity from SKU Searcher. The bill's Order Products were saved by the service.</description>
         <name>Add_Line_Item_And_Asset</name>
-        <label>Add Line Item and Asset</label>
+        <label>Add Asset</label>
         <locationX>1496</locationX>
         <locationY>1214</locationY>
-        <assignmentItems>
-            <assignToReference>Line_Item.Purchase_Record__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Convert.transactionId</elementReference>
-            </value>
-        </assignmentItems>
-        <assignmentItems>
-            <assignToReference>Line_Item.Product__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Current_Product.Product2Id</elementReference>
-            </value>
-        </assignmentItems>
-        <assignmentItems>
-            <assignToReference>Line_Item.Quantity__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Current_Product.Quantity</elementReference>
-            </value>
-        </assignmentItems>
-        <assignmentItems>
-            <assignToReference>Line_Items</assignToReference>
-            <operator>Add</operator>
-            <value>
-                <elementReference>Line_Item</elementReference>
-            </value>
-        </assignmentItems>
         <assignmentItems>
             <assignToReference>New_Asset.Name</assignToReference>
             <operator>Assign</operator>
@@ -198,27 +176,75 @@
         </connector>
     </assignments>
     <assignments>
-        <description>Copies the bill inputs onto the bill record and clears any earlier error banner. The redemption is copied next.</description>
+        <description>One Order Product for the product the loop is on: Product and Quantity from SKU Searcher. The service prices and saves it.</description>
+        <name>Add_Order_Line</name>
+        <label>Add Order Product</label>
+        <locationX>176</locationX>
+        <locationY>750</locationY>
+        <assignmentItems>
+            <assignToReference>Line_Item.Product2Id</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Current_Product.Product2Id</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Line_Item.Quantity</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Current_Product.Quantity</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Line_Items</assignToReference>
+            <operator>Add</operator>
+            <value>
+                <elementReference>Line_Item</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Build_Order_Lines</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
+        <description>Starts the bill's Order Products afresh, so a corrected attempt after an error does not keep the lines of the failed one.</description>
+        <name>Reset_Order_Lines</name>
+        <label>Reset Order Products</label>
+        <locationX>176</locationX>
+        <locationY>730</locationY>
+        <assignmentItems>
+            <assignToReference>Line_Items</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>No_Line_Items</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Build_Order_Lines</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
+        <description>Copies the bill inputs onto the Order and clears any earlier error banner. The redemption is copied next.</description>
         <name>Set_Bill_Fields</name>
         <label>Set Bill Fields</label>
         <locationX>176</locationX>
         <locationY>674</locationY>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Bill_Number__c</assignToReference>
+            <assignToReference>Order_Record.Bill_Number__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Bill_Number_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Amount__c</assignToReference>
+            <assignToReference>Order_Record.Bill_Amount__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Bill_Amount_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Transaction_Date__c</assignToReference>
+            <assignToReference>Order_Record.Purchase_Date__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Transaction_Date_Input</elementReference>
@@ -242,7 +268,7 @@
         <locationX>176</locationX>
         <locationY>512</locationY>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Store__c</assignToReference>
+            <assignToReference>Order_Record.Store__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Get_Lead.Store_Association__c</elementReference>
@@ -275,56 +301,56 @@
         <locationX>0</locationX>
         <locationY>1516</locationY>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Points_Redeemed__c</assignToReference>
+            <assignToReference>Order_Record.Points_Redeemed__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Points_To_Record</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Code__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Code__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Code_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Offer_Type__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Offer_Type__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Offer_Type_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Discount__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Discount__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Discount_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Redemption_Channel__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Redemption_Channel__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Channel_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Face_Value__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Face_Value__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Face_Value_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Discount_Percentage__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Discount_Percentage__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Blank_Number</elementReference>
             </value>
         </assignmentItems>
         <connector>
-            <targetReference>Convert</targetReference>
+            <targetReference>Reset_Order_Lines</targetReference>
         </connector>
     </assignments>
     <assignments>
@@ -333,56 +359,56 @@
         <locationX>440</locationX>
         <locationY>1516</locationY>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Points_Redeemed__c</assignToReference>
+            <assignToReference>Order_Record.Points_Redeemed__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Points_To_Record</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Code__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Code__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Blank_Text</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Offer_Type__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Offer_Type__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Blank_Text</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Face_Value__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Face_Value__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Blank_Number</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Discount_Percentage__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Discount_Percentage__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Blank_Number</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Discount__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Discount__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <numberValue>0.0</numberValue>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Redemption_Channel__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Redemption_Channel__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Blank_Text</elementReference>
             </value>
         </assignmentItems>
         <connector>
-            <targetReference>Convert</targetReference>
+            <targetReference>Reset_Order_Lines</targetReference>
         </connector>
     </assignments>
     <assignments>
@@ -391,56 +417,56 @@
         <locationX>176</locationX>
         <locationY>1516</locationY>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Points_Redeemed__c</assignToReference>
+            <assignToReference>Order_Record.Points_Redeemed__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Points_To_Record</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Code__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Code__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Code_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Offer_Type__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Offer_Type__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Offer_Type_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Discount__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Discount__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Discount_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Redemption_Channel__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Redemption_Channel__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Channel_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Face_Value__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Face_Value__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Blank_Number</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
-            <assignToReference>Transaction_Record.Voucher_Discount_Percentage__c</assignToReference>
+            <assignToReference>Order_Record.Voucher_Discount_Percentage__c</assignToReference>
             <operator>Assign</operator>
             <value>
                 <elementReference>Voucher_Percentage_Input</elementReference>
             </value>
         </assignmentItems>
         <connector>
-            <targetReference>Convert</targetReference>
+            <targetReference>Reset_Order_Lines</targetReference>
         </connector>
     </assignments>
     <assignments>
@@ -461,7 +487,7 @@
         </connector>
     </assignments>
     <decisions>
-        <description>Products picked in SKU Searcher are saved as Purchase Line Items and Assets.</description>
+        <description>Products picked in SKU Searcher are saved as the customer&apos;s Assets. The bill&apos;s Order Products were saved by the service.</description>
         <name>Has_Products</name>
         <label>Has Products?</label>
         <locationX>1232</locationX>
@@ -513,7 +539,7 @@
         </rules>
     </decisions>
     <decisions>
-        <description>The service reports whether the Account, the bill and the conversion were saved.</description>
+        <description>The service reports whether the Account, the Order and the conversion were saved.</description>
         <name>Is_Converted</name>
         <label>Is Converted?</label>
         <locationX>176</locationX>
@@ -614,7 +640,7 @@
         <displayField xsi:nil="true"/>
         <object xsi:nil="true"/>
         <picklistField>Voucher_Redemption_Channel__c</picklistField>
-        <picklistObject>Transaction_Record__c</picklistObject>
+        <picklistObject>Order</picklistObject>
     </dynamicChoiceSets>
     <dynamicChoiceSets>
         <name>Voucher_Offer_Type_Choices</name>
@@ -622,7 +648,7 @@
         <displayField xsi:nil="true"/>
         <object xsi:nil="true"/>
         <picklistField>Voucher_Offer_Type__c</picklistField>
-        <picklistObject>Transaction_Record__c</picklistObject>
+        <picklistObject>Order</picklistObject>
     </dynamicChoiceSets>
     <environments>Default</environments>
     <formulas>
@@ -701,6 +727,22 @@
     <interviewLabel>Convert Lead {!$Flow.CurrentDateTime}</interviewLabel>
     <label>Convert Lead</label>
     <loops>
+        <description>Each product picked in SKU Searcher becomes one Order Product of the bill.</description>
+        <name>Build_Order_Lines</name>
+        <label>Build Order Products</label>
+        <locationX>176</locationX>
+        <locationY>740</locationY>
+        <assignNextValueToReference>Current_Product</assignNextValueToReference>
+        <collectionReference>SKU_Searcher.selectedItems</collectionReference>
+        <iterationOrder>Asc</iterationOrder>
+        <nextValueConnector>
+            <targetReference>Add_Order_Line</targetReference>
+        </nextValueConnector>
+        <noMoreValuesConnector>
+            <targetReference>Convert</targetReference>
+        </noMoreValuesConnector>
+    </loops>
+    <loops>
         <description>Each product picked in SKU Searcher.</description>
         <name>Loop_Selected_Products</name>
         <label>Loop Selected Products</label>
@@ -713,7 +755,7 @@
             <targetReference>Add_Line_Item_And_Asset</targetReference>
         </nextValueConnector>
         <noMoreValuesConnector>
-            <targetReference>Create_Purchase_Line_Items</targetReference>
+            <targetReference>Create_Assets</targetReference>
         </noMoreValuesConnector>
     </loops>
     <processMetadataValues>
@@ -748,20 +790,6 @@
             <targetReference>Set_Product_Save_Error</targetReference>
         </faultConnector>
         <inputReference>Assets</inputReference>
-    </recordCreates>
-    <recordCreates>
-        <description>The bill&apos;s Purchase Line Items: Product and Quantity of each product picked.</description>
-        <name>Create_Purchase_Line_Items</name>
-        <label>Create Purchase Line Items</label>
-        <locationX>1232</locationX>
-        <locationY>1322</locationY>
-        <connector>
-            <targetReference>Create_Assets</targetReference>
-        </connector>
-        <faultConnector>
-            <targetReference>Set_Product_Save_Error</targetReference>
-        </faultConnector>
-        <inputReference>Line_Items</inputReference>
     </recordCreates>
     <recordLookups>
         <description>The Lead the Convert button was clicked on.</description>
@@ -801,7 +829,7 @@
         <storeOutputAutomatically>true</storeOutputAutomatically>
     </recordLookups>
     <recordRollbacks>
-        <description>Undoes the Account, the bill and the conversion when the products could not be saved, so nothing is half saved.</description>
+        <description>Undoes the Account, the Order and the conversion when the Assets could not be saved, so nothing is half saved.</description>
         <name>Roll_Back_Conversion</name>
         <label>Roll Back Conversion</label>
         <locationX>1760</locationX>
@@ -1264,7 +1292,7 @@
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
                     <isRequired>false</isRequired>
-                    <objectFieldReference>Transaction_Record.Store__c</objectFieldReference>
+                    <objectFieldReference>Order_Record.Store__c</objectFieldReference>
                     <styleProperties>
                         <verticalAlignment>
                             <stringValue>top</stringValue>
@@ -1277,7 +1305,7 @@
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
                     <isRequired>false</isRequired>
-                    <objectFieldReference>Transaction_Record.POS_Reference_ID__c</objectFieldReference>
+                    <objectFieldReference>Order_Record.POS_Reference_ID__c</objectFieldReference>
                     <styleProperties>
                         <verticalAlignment>
                             <stringValue>top</stringValue>
@@ -1290,7 +1318,7 @@
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
                     <isRequired>false</isRequired>
-                    <objectFieldReference>Transaction_Record.Payment_Mode__c</objectFieldReference>
+                    <objectFieldReference>Order_Record.Payment_Mode__c</objectFieldReference>
                     <styleProperties>
                         <verticalAlignment>
                             <stringValue>top</stringValue>
@@ -1339,7 +1367,7 @@
                     <inputParameters>
                         <name>required</name>
                         <value>
-                            <booleanValue>false</booleanValue>
+                            <booleanValue>true</booleanValue>
                         </value>
                     </inputParameters>
                     <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
@@ -1802,22 +1830,31 @@
         <isOutput>false</isOutput>
     </variables>
     <variables>
-        <description>The Purchase Line Item being built.</description>
+        <description>Always empty. Assigning it to Line_Items starts them afresh.</description>
+        <name>No_Line_Items</name>
+        <dataType>SObject</dataType>
+        <isCollection>true</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+        <objectType>OrderItem</objectType>
+    </variables>
+    <variables>
+        <description>The Order Product being built: one product of the bill.</description>
         <name>Line_Item</name>
         <dataType>SObject</dataType>
         <isCollection>false</isCollection>
         <isInput>false</isInput>
         <isOutput>false</isOutput>
-        <objectType>Purchase_Line_Item__c</objectType>
+        <objectType>OrderItem</objectType>
     </variables>
     <variables>
-        <description>The Purchase Line Items to create.</description>
+        <description>The Order Products of the bill. The service prices them from the Standard Price Book and saves them.</description>
         <name>Line_Items</name>
         <dataType>SObject</dataType>
         <isCollection>true</isCollection>
         <isInput>false</isInput>
         <isOutput>false</isOutput>
-        <objectType>Purchase_Line_Item__c</objectType>
+        <objectType>OrderItem</objectType>
     </variables>
     <variables>
         <description>The Asset being built.</description>
@@ -1859,12 +1896,12 @@
         </value>
     </variables>
     <variables>
-        <description>The bill being entered. The service fills in the Account and saves it.</description>
-        <name>Transaction_Record</name>
+        <description>The bill being entered, as an Order. The service fills in the Account, prices and saves it.</description>
+        <name>Order_Record</name>
         <dataType>SObject</dataType>
         <isCollection>false</isCollection>
         <isInput>false</isInput>
         <isOutput>false</isOutput>
-        <objectType>Transaction_Record__c</objectType>
+        <objectType>Order</objectType>
     </variables>
 </Flow>

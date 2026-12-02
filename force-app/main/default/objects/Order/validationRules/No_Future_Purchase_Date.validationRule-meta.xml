@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>No_Future_Purchase_Date</fullName>
+    <active>true</active>
+    <description>Same rule as the Purchase Record it replaces: a sale cannot be dated in the future.</description>
+    <errorConditionFormula>NOT(ISBLANK(Purchase_Date__c)) &amp;&amp; DATEVALUE(Purchase_Date__c) &gt; DATEVALUE(NOW())</errorConditionFormula>
+    <errorDisplayField>Purchase_Date__c</errorDisplayField>
+    <errorMessage>Purchase Date cannot be in the future. Enter today&apos;s date or an earlier one.</errorMessage>
+</ValidationRule>

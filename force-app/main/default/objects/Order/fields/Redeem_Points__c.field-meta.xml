@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Redeem_Points__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Ticked at the till when points were redeemed on this sale.</description>
+    <label>Redeem Points</label>
+    <type>Checkbox</type>
+</CustomField>

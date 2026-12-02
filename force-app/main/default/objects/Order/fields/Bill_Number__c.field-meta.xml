@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Bill_Number__c</fullName>
+    <caseSensitive>false</caseSensitive>
+    <description>The bill number of a store or POS sale. Unique across every channel.</description>
+    <externalId>true</externalId>
+    <label>Bill Number</label>
+    <length>50</length>
+    <required>false</required>
+    <type>Text</type>
+    <unique>true</unique>
+</CustomField>

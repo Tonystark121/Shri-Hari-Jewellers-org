@@ -1,15 +1,30 @@
+/**
+ * Nightly recalculation of Last_12M_Spend__c on the Account - the Net
+ * Amount of the paid Orders of the last 365 days; Customer_Tier__c is a
+ * formula over it.
+ *
+ * OrderTriggerHandler keeps the figure right in real time on every create,
+ * edit, delete and undelete of a sale, and owns CLV__c entirely. The one
+ * thing only a nightly run can do is age: a bill falls out of the 365-day
+ * window at midnight without any record changing, so the window total is
+ * rebuilt every night. CLV is all-time and never ages, which is why it has
+ * no place here.
+ */
 public without sharing class ShreeHariTrailingSpendBatch
     implements Database.Batchable<sObject>, Schedulable {
 
     public static final Integer WINDOW_DAYS = 365;
 
+    @TestVisible
+    private static final String PAYMENT_STATUS_PAID = 'paid';
+
     /**
-     * Transaction_Date__c is a DateTime, so both bounds are DateTimes too.
+     * Purchase_Date__c is a DateTime, so both bounds are DateTimes too.
      *
      * The window is a rolling 365 days ending with today:
      *
-     *   Transaction_Date__c >= (today - 364 days) 00:00:00
-     *   Transaction_Date__c <  tomorrow 00:00:00
+     *   Purchase_Date__c >= (today - 364 days) 00:00:00
+     *   Purchase_Date__c <  tomorrow 00:00:00
      *
      * The exclusive upper bound takes in all of today's trading. A bound of
      * `<= today 00:00:00` would drop every bill raised later today.
@@ -17,7 +32,6 @@ public without sharing class ShreeHariTrailingSpendBatch
     private final Datetime windowStart;
     private final Datetime windowEndExclusive;
 
-    
     public ShreeHariTrailingSpendBatch() {
 
         Date today = Date.today();
@@ -40,7 +54,7 @@ public without sharing class ShreeHariTrailingSpendBatch
 
         return Datetime.newInstance(
             today.addDays(1),
-            Time.newInstance(0, 0, 0, 0)
+            Time.newInstance(23, 59, 59, 59)
         );
     }
 
@@ -65,6 +79,7 @@ public without sharing class ShreeHariTrailingSpendBatch
         return Database.getQueryLocator([
             SELECT Id, Last_12M_Spend__c
             FROM Account
+            WITH SYSTEM_MODE
         ]);
     }
 
@@ -76,53 +91,41 @@ public without sharing class ShreeHariTrailingSpendBatch
 
         Set<Id> accountIds = new Map<Id, Account>(scope).keySet();
 
-        Map<Id, Decimal> transactionTotals = new Map<Id, Decimal>();
-        
-        List<AggregateResult> transactionRecords = [
-            SELECT
-                Account__c accountId,
-                SUM(Net_Amount__c) totalAmount
-            FROM Transaction_Record__c
-            WHERE Account__c IN :accountIds
-              AND Transaction_Date__c >= :windowStart
-              AND Transaction_Date__c < :windowEndExclusive
-            GROUP BY Account__c
-        ];
-        
-        System.debug(transactionRecords);
-
-        for (AggregateResult result : transactionRecords) {
-
-            Id accountId = (Id) result.get('accountId');
-
+        // One aggregate query per figure, however many households the chunk holds.
+        Map<Id, Decimal> windowTotals = new Map<Id, Decimal>();
+        for (AggregateResult result : [
+            SELECT AccountId accountId, SUM(Net_Amount__c) totalAmount
+            FROM Order
+            WHERE AccountId IN :accountIds
+              AND Payment_Status__c = :PAYMENT_STATUS_PAID
+              AND Purchase_Date__c >= :windowStart
+              AND Purchase_Date__c < :windowEndExclusive
+            WITH SYSTEM_MODE
+            GROUP BY AccountId
+        ]) {
             Decimal totalAmount = (Decimal) result.get('totalAmount');
-
-            transactionTotals.put( accountId, totalAmount == null ? 0 : totalAmount );
+            windowTotals.put( (Id) result.get('accountId'), totalAmount == null ? 0 : totalAmount );
         }
 
         List<Account> accountsToUpdate = new List<Account>();
 
         for (Account accountRecord : scope) {
 
-            Decimal currentValue = accountRecord.Last_12M_Spend__c == null ? 0 : accountRecord.Last_12M_Spend__c;
+            Decimal storedSpend = accountRecord.Last_12M_Spend__c == null ? 0 : accountRecord.Last_12M_Spend__c;
+            Decimal spend = (windowTotals.containsKey(accountRecord.Id) ? windowTotals.get(accountRecord.Id) : 0)
+                .setScale( 2, System.RoundingMode.HALF_UP );
 
-            Decimal calculatedValue = transactionTotals.containsKey(accountRecord.Id) ? transactionTotals.get(accountRecord.Id) : 0;
-
-            calculatedValue = calculatedValue.setScale( 2, System.RoundingMode.HALF_UP );
-            
-            System.debug('***line 111' +  currentValue + calculatedValue);
-
-            if (currentValue != calculatedValue) {
-
-                accountsToUpdate.add(
-                    new Account( Id = accountRecord.Id, Last_12M_Spend__c = calculatedValue )
-                );
+            if (storedSpend == spend) {
+                continue;
             }
+
+            accountsToUpdate.add(
+                new Account( Id = accountRecord.Id, Last_12M_Spend__c = spend )
+            );
         }
 
-
         if (!accountsToUpdate.isEmpty()) {
-            Database.update(accountsToUpdate, false);
+            Database.update(accountsToUpdate, false, AccessLevel.SYSTEM_MODE);
         }
     }
 

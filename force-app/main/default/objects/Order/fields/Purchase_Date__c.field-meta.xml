@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Purchase_Date__c</fullName>
+    <description>When the customer bought: Shopify created_at, or the bill date and time entered at the store. Loyalty and the 365-day spend window use this.</description>
+    <label>Purchase Date</label>
+    <required>false</required>
+    <type>DateTime</type>
+</CustomField>

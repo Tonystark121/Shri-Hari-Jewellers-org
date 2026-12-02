@@ -328,8 +328,7 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
      * zero after it. Null when 10 digits do not remain, for example a foreign
      * number or two numbers typed in one field.
      */
-    @TestVisible
-    private static String matchForm(String phone) {
+    public static String matchForm(String phone) {
         if (String.isBlank(phone)) {
             return null;
         }
@@ -915,8 +914,11 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
      * One Shopify address. The state and country are kept only when
      * Salesforce knows them (the org uses State and Country picklists);
      * otherwise that part is left out and the rest of the address is saved.
+     *
+     * Public: ShopifyOrderSyncBatch writes the order addresses with it, so
+     * every Shopify address is read by one set of rules.
      */
-    private class Address {
+    public class Address {
         public String personName;
         public String street;
         public String city;

@@ -22,7 +22,9 @@
  *      to a B2B Account - "test user" + Rakesh Jain becomes "test user &
  *      Rakesh Jain" (businessAccountNameWith). Across types, or when the
  *      Account's Business Type is blank or Unknown, the name is kept,
- *   2. save the bill (Transaction_Record__c) on that Account,
+ *   2. save the bill on that Account as an Order with one Order Product
+ *      per product bought (priced from the Standard Price Book) and
+ *      activate it - an Activated Order is a completed, paid sale,
  *   3. convert the Lead into that Account with Salesforce's own conversion,
  *      which creates a new Contact on the Account from the Lead's details -
  *      or, when a Contact there already has the Lead's name, phone and
@@ -37,6 +39,10 @@
  * Leads cannot be converted any other way: LeadTriggerHandler rejects a
  * conversion unless isConverting() is true, which only this class sets.
  *
+ * This class does NOT call LeadTriggerHandler. The matching and naming helpers
+ * it needs are private copies in the "Own copies" sections below, so the two
+ * classes no longer depend on each other in both directions.
+ *
  * The methods take lists so bulk callers (the POS bill API, later) can use
  * them. When one Lead fails, the whole attempt is rolled back and the rest
  * are saved again without it.
@@ -44,7 +50,7 @@
  * Runs without sharing and writes in system mode: an existing customer must
  * be found even when the user cannot see it, and the screen is the gate.
  */
-public without sharing class LeadConversionTransactionService {
+public class LeadConversionTransactionService {
 
     // Database.convertLead accepts at most 200 Leads per call.
     private static final Integer CONVERT_CHUNK_SIZE = 200;
@@ -55,6 +61,10 @@ public without sharing class LeadConversionTransactionService {
     private static final String BUSINESS_TYPE_B2C = 'B2C';
     private static final String FAMILY_SUFFIX = ' Family';
     private static final String MEMBER_SEPARATOR = ' & ';
+    private static final String ORDER_STATUS_DRAFT = 'Draft';
+    private static final String ORDER_STATUS_ACTIVATED = 'Activated';
+    private static final String CHANNEL_STORE = 'Store';
+    private static final String PAYMENT_STATUS_PAID = 'paid';
 
     /** True only while this class converts Leads; see LeadTriggerHandler. */
     private static Boolean converting = false;
@@ -81,8 +91,11 @@ public without sharing class LeadConversionTransactionService {
         @InvocableVariable(label='Create New Account' description='True to create a new Account even when the phone or email matches an existing customer. Existing Account Id is then ignored.')
         public Boolean createNewAccount;
 
-        @InvocableVariable(label='Bill' description='Unsaved Transaction Record with the bill details. Account is filled in by the service.' required=true)
-        public Transaction_Record__c bill;
+        @InvocableVariable(label='Order' description='Unsaved Order with the bill details (Bill Number, Bill Amount, Purchase Date, redemption). Account, status, price book and channel are filled in by the service.' required=true)
+        public Order orderRecord;
+
+        @InvocableVariable(label='Order Products' description='One unsaved Order Product per product bought, with Product2Id and Quantity. Unit Price comes from the Standard Price Book. At least one is required.' required=true)
+        public List<OrderItem> lines;
     }
 
     public class ConvertResult {
@@ -104,8 +117,8 @@ public without sharing class LeadConversionTransactionService {
         @InvocableVariable(label='Contact Id')
         public Id contactId;
 
-        @InvocableVariable(label='Transaction Id')
-        public Id transactionId;
+        @InvocableVariable(label='Order Id')
+        public Id orderId;
     }
 
     @InvocableMethod(
@@ -138,8 +151,12 @@ public without sharing class LeadConversionTransactionService {
                 results[i].errorMessage = 'This Lead is already converted.';
             } else if (leadsSeen.contains(leadRecord.Id)) {
                 results[i].errorMessage = 'This Lead was sent more than once.';
-            } else if (request.bill == null) {
+            } else if (request.orderRecord == null) {
                 results[i].errorMessage = 'Bill details are required to convert a Lead.';
+            } else if (request.lines == null || request.lines.isEmpty()) {
+                results[i].errorMessage = 'At least one product is required to convert a Lead.';
+            } else if (lineWithoutProduct(request.lines)) {
+                results[i].errorMessage = 'Every product of the bill needs a Product.';
             } else if (isPicked(request) && !pickedAccounts.containsKey(pickedAccountId(request))) {
                 results[i].errorMessage = 'The selected customer Account could not be found. It may have been deleted.';
             } else if (accountNameFor(request, leadRecord).length() > ACCOUNT_NAME_MAX_LENGTH) {
@@ -151,7 +168,7 @@ public without sharing class LeadConversionTransactionService {
         }
 
         // 2. Existing customers ----------------------------------------------
-        Map<Integer, LeadTriggerHandler.Customer> customerByRequest =
+        Map<Integer, Customer> customerByRequest =
             existingCustomers(pending, requests, leadsById, pickedAccounts);
 
         // 3. Save; on any failure roll back and retry without the failed Leads
@@ -172,7 +189,7 @@ public without sharing class LeadConversionTransactionService {
                 result.accountId = null;
                 result.accountName = null;
                 result.contactId = null;
-                result.transactionId = null;
+                result.orderId = null;
                 if (failures.containsKey(i)) {
                     result.errorMessage = failures.get(i);
                 } else {
@@ -190,7 +207,8 @@ public without sharing class LeadConversionTransactionService {
     // =====================================================================
 
     /**
-     * Account (new customers only), then bill, then conversion. Returns the
+     * Account (new customers only), then the Order with its Order Products,
+     * then conversion. Returns the
      * requests that failed with their reason; stops at the first step with a
      * failure because the caller rolls the attempt back anyway.
      */
@@ -198,7 +216,7 @@ public without sharing class LeadConversionTransactionService {
         List<Integer> pending,
         List<ConvertRequest> requests,
         Map<Id, Lead> leadsById,
-        Map<Integer, LeadTriggerHandler.Customer> customerByRequest,
+        Map<Integer, Customer> customerByRequest,
         List<ConvertResult> results
     ) {
         Map<Integer, String> failures = new Map<Integer, String>();
@@ -209,7 +227,7 @@ public without sharing class LeadConversionTransactionService {
         List<Integer> newCustomers = new List<Integer>();
         List<Account> accounts = new List<Account>();
         for (Integer i : pending) {
-            LeadTriggerHandler.Customer customer = customerByRequest.get(i);
+            Customer customer = customerByRequest.get(i);
             if (customer != null) {
                 accountIdByRequest.put(i, customer.accountId);
                 accountNameByRequest.put(i, customer.accountName);
@@ -242,25 +260,93 @@ public without sharing class LeadConversionTransactionService {
             return failures;
         }
         for (Integer i : pending) {
-            LeadTriggerHandler.Customer customer = customerByRequest.get(i);
+            Customer customer = customerByRequest.get(i);
             if (customer != null && customerNames.containsKey(customer.accountId)) {
                 accountNameByRequest.put(i, customerNames.get(customer.accountId));
             }
         }
 
-        // Bill -----------------------------------------------------------------
-        List<Transaction_Record__c> bills = new List<Transaction_Record__c>();
-        for (Integer i : pending) {
-            // A copy, so a rolled-back attempt leaves no Id on the caller's record.
-            Transaction_Record__c bill = requests[i].bill.clone(false, true);
-            bill.Account__c = accountIdByRequest.get(i);
-            bills.add(bill);
+        // The bill: an Order with its Order Products ------------------------
+        Map<Id, PricebookEntry> standardPrices = standardPrices(pending, requests, failures);
+        if (!failures.isEmpty()) {
+            return failures;
         }
 
-        List<Database.SaveResult> billSaves = Database.insert(bills, false, AccessLevel.SYSTEM_MODE);
-        for (Integer position = 0; position < billSaves.size(); position++) {
-            if (!billSaves[position].isSuccess()) {
-                failures.put(pending[position], billMessageFrom(bills[position], billSaves[position].getErrors()));
+        List<Order> orders = new List<Order>();
+        for (Integer i : pending) {
+            // A copy, so a rolled-back attempt leaves no Id on the caller's record.
+            Order orderRecord = requests[i].orderRecord.clone(false, true);
+            orderRecord.AccountId = accountIdByRequest.get(i);
+            orderRecord.Status = ORDER_STATUS_DRAFT;
+            orderRecord.Pricebook2Id = standardPriceBookId();
+            if (orderRecordTypeId() != null) {
+                orderRecord.RecordTypeId = orderRecordTypeId();
+            }
+            if (String.isBlank(orderRecord.Channel__c)) {
+                orderRecord.Channel__c = CHANNEL_STORE;
+            }
+            if (String.isBlank(orderRecord.Payment_Status__c)) {
+                // A bill exists because the customer paid.
+                orderRecord.Payment_Status__c = PAYMENT_STATUS_PAID;
+            }
+            if (orderRecord.EffectiveDate == null) {
+                orderRecord.EffectiveDate = orderRecord.Purchase_Date__c == null
+                    ? Date.today()
+                    : orderRecord.Purchase_Date__c.date();
+            }
+            orders.add(orderRecord);
+        }
+
+        List<Database.SaveResult> orderSaves = Database.insert(orders, false, AccessLevel.SYSTEM_MODE);
+        for (Integer position = 0; position < orderSaves.size(); position++) {
+            if (!orderSaves[position].isSuccess()) {
+                failures.put(pending[position], orderMessageFrom(orders[position], orderSaves[position].getErrors()));
+            }
+        }
+        if (!failures.isEmpty()) {
+            return failures;
+        }
+
+        // One Order Product per product bought, priced from the Standard Price Book
+        List<OrderItem> lines = new List<OrderItem>();
+        List<Integer> requestOfLine = new List<Integer>();
+        for (Integer position = 0; position < pending.size(); position++) {
+            Integer i = pending[position];
+            for (OrderItem sent : requests[i].lines) {
+                PricebookEntry price = standardPrices.get(sent.Product2Id);
+                lines.add(new OrderItem(
+                    OrderId = orders[position].Id,
+                    PricebookEntryId = price.Id,
+                    Quantity = sent.Quantity,
+                    UnitPrice = sent.UnitPrice == null ? price.UnitPrice : sent.UnitPrice,
+                    Description = sent.Description
+                ));
+                requestOfLine.add(i);
+            }
+        }
+
+        List<Database.SaveResult> lineSaves = Database.insert(lines, false, AccessLevel.SYSTEM_MODE);
+        for (Integer position = 0; position < lineSaves.size(); position++) {
+            if (!lineSaves[position].isSuccess() && !failures.containsKey(requestOfLine[position])) {
+                failures.put(
+                    requestOfLine[position],
+                    'A product of the bill could not be saved: ' + messageFrom(lineSaves[position].getErrors())
+                );
+            }
+        }
+        if (!failures.isEmpty()) {
+            return failures;
+        }
+
+        // A saved bill is a completed sale: the Order is Activated
+        List<Order> activations = new List<Order>();
+        for (Order saved : orders) {
+            activations.add(new Order(Id = saved.Id, Status = ORDER_STATUS_ACTIVATED));
+        }
+        List<Database.SaveResult> activationSaves = Database.update(activations, false, AccessLevel.SYSTEM_MODE);
+        for (Integer position = 0; position < activationSaves.size(); position++) {
+            if (!activationSaves[position].isSuccess()) {
+                failures.put(pending[position], 'The bill could not be saved: ' + messageFrom(activationSaves[position].getErrors()));
             }
         }
         if (!failures.isEmpty()) {
@@ -277,7 +363,7 @@ public without sharing class LeadConversionTransactionService {
             for (Integer position = 0; position < pending.size(); position++) {
                 Integer i = pending[position];
                 Lead leadRecord = leadsById.get(requests[i].leadId);
-                LeadTriggerHandler.Customer customer = customerByRequest.get(i);
+                Customer customer = customerByRequest.get(i);
 
                 Database.LeadConvert conversion = new Database.LeadConvert();
                 conversion.setLeadId(leadRecord.Id);
@@ -317,7 +403,7 @@ public without sharing class LeadConversionTransactionService {
             result.accountId = accountIdByRequest.get(i);
             result.accountName = accountNameByRequest.get(i);
             result.contactId = conversion.getContactId();
-            result.transactionId = bills[position].Id;
+            result.orderId = orders[position].Id;
         }
         if (!failures.isEmpty()) {
             return failures;
@@ -337,14 +423,14 @@ public without sharing class LeadConversionTransactionService {
         List<Integer> pending,
         List<ConvertRequest> requests,
         Map<Id, Lead> leadsById,
-        Map<Integer, LeadTriggerHandler.Customer> customerByRequest,
+        Map<Integer, Customer> customerByRequest,
         List<ConvertResult> results
     ) {
         Map<Integer, String> failures = new Map<Integer, String>();
         List<Contact> updates = new List<Contact>();
         List<Integer> updatedRequests = new List<Integer>();
         for (Integer i : pending) {
-            LeadTriggerHandler.Customer customer = customerByRequest.get(i);
+            Customer customer = customerByRequest.get(i);
             Lead leadRecord = leadsById.get(requests[i].leadId);
             Boolean merged = customer != null && customer.contactId != null;
             if (merged || (leadRecord.Date_of_Birth__c == null
@@ -395,7 +481,7 @@ public without sharing class LeadConversionTransactionService {
         List<Integer> pending,
         List<ConvertRequest> requests,
         Map<Id, Lead> leadsById,
-        Map<Integer, LeadTriggerHandler.Customer> customerByRequest,
+        Map<Integer, Customer> customerByRequest,
         Map<Id, String> accountNames
     ) {
         Map<Integer, String> failures = new Map<Integer, String>();
@@ -405,7 +491,7 @@ public without sharing class LeadConversionTransactionService {
         Map<Id, List<String>> descriptionsByAccount = new Map<Id, List<String>>();
         Map<Id, List<Lead>> membersByAccount = new Map<Id, List<Lead>>();
         for (Integer i : pending) {
-            LeadTriggerHandler.Customer customer = customerByRequest.get(i);
+            Customer customer = customerByRequest.get(i);
             if (customer == null) {
                 continue;
             }
@@ -449,7 +535,7 @@ public without sharing class LeadConversionTransactionService {
                 if (leadType == BUSINESS_TYPE_B2C && accountType == BUSINESS_TYPE_B2C) {
                     withMember = familyAccountNameWith(name, member.FirstName, member.LastName);
                 } else if (leadType == BUSINESS_TYPE_B2B && accountType == BUSINESS_TYPE_B2B) {
-                    withMember = businessAccountNameWith(name, LeadTriggerHandler.personName(member));
+                    withMember = businessAccountNameWith(name, personName(member));
                 }
                 if (withMember != null) {
                     name = withMember;
@@ -554,13 +640,13 @@ public without sharing class LeadConversionTransactionService {
      * phone, WhatsApp number or email already belongs to. Each comes with the Contact the Lead
      * merges into, when that Account already has the same person.
      */
-    private static Map<Integer, LeadTriggerHandler.Customer> existingCustomers(
+    private static Map<Integer, Customer> existingCustomers(
         List<Integer> pending,
         List<ConvertRequest> requests,
         Map<Id, Lead> leadsById,
         Map<Id, Account> pickedAccounts
     ) {
-        Map<Integer, LeadTriggerHandler.Customer> byRequest = new Map<Integer, LeadTriggerHandler.Customer>();
+        Map<Integer, Customer> byRequest = new Map<Integer, Customer>();
         List<Integer> toMatch = new List<Integer>();
         for (Integer i : pending) {
             if (isPicked(requests[i])) {
@@ -577,12 +663,12 @@ public without sharing class LeadConversionTransactionService {
     }
 
     /** The Account the Lead's phone, WhatsApp number or email already belongs to, for each request that has one. */
-    private static Map<Integer, LeadTriggerHandler.Customer> matchedCustomers(
+    private static Map<Integer, Customer> matchedCustomers(
         List<Integer> toMatch,
         List<ConvertRequest> requests,
         Map<Id, Lead> leadsById
     ) {
-        Map<Integer, LeadTriggerHandler.Customer> byRequest = new Map<Integer, LeadTriggerHandler.Customer>();
+        Map<Integer, Customer> byRequest = new Map<Integer, Customer>();
         if (toMatch.isEmpty()) {
             return byRequest;
         }
@@ -591,21 +677,21 @@ public without sharing class LeadConversionTransactionService {
         Set<String> emails = new Set<String>();
         for (Integer i : toMatch) {
             Lead leadRecord = leadsById.get(requests[i].leadId);
-            phones.addAll(LeadTriggerHandler.phonesOf(leadRecord));
+            phones.addAll(phonesOf(leadRecord));
             if (String.isNotBlank(leadRecord.Email)) {
                 emails.add(leadRecord.Email);
             }
         }
 
-        Map<String, LeadTriggerHandler.Customer> customers = LeadTriggerHandler.findCustomers(phones, emails);
+        Map<String, Customer> customers = findCustomers(phones, emails);
         if (customers.isEmpty()) {
             return byRequest;
         }
 
         for (Integer i : toMatch) {
             Lead leadRecord = leadsById.get(requests[i].leadId);
-            LeadTriggerHandler.Customer customer;
-            for (String key : LeadTriggerHandler.matchKeysOf(leadRecord)) {
+            Customer customer;
+            for (String key : matchKeysOf(leadRecord)) {
                 if (customer == null && customers.containsKey(key)) {
                     customer = customers.get(key);
                 }
@@ -620,8 +706,8 @@ public without sharing class LeadConversionTransactionService {
         return byRequest;
     }
 
-    private static LeadTriggerHandler.Customer customerFor(Id accountId, String accountName) {
-        LeadTriggerHandler.Customer customer = new LeadTriggerHandler.Customer();
+    private static Customer customerFor(Id accountId, String accountName) {
+        Customer customer = new Customer();
         customer.accountId = accountId;
         customer.accountName = accountName;
         return customer;
@@ -634,12 +720,12 @@ public without sharing class LeadConversionTransactionService {
      * Account from the Lead's details.
      */
     private static void findSamePerson(
-        Map<Integer, LeadTriggerHandler.Customer> byRequest,
+        Map<Integer, Customer> byRequest,
         List<ConvertRequest> requests,
         Map<Id, Lead> leadsById
     ) {
         Set<Id> accountIds = new Set<Id>();
-        for (LeadTriggerHandler.Customer customer : byRequest.values()) {
+        for (Customer customer : byRequest.values()) {
             accountIds.add(customer.accountId);
         }
         if (accountIds.isEmpty()) {
@@ -661,7 +747,7 @@ public without sharing class LeadConversionTransactionService {
         }
 
         for (Integer i : byRequest.keySet()) {
-            LeadTriggerHandler.Customer customer = byRequest.get(i);
+            Customer customer = byRequest.get(i);
             Lead leadRecord = leadsById.get(requests[i].leadId);
             List<Contact> contacts = contactsByAccount.get(customer.accountId);
             if (contacts == null) {
@@ -688,12 +774,12 @@ public without sharing class LeadConversionTransactionService {
             || !sameText(contactRecord.Email, leadRecord.Email)) {
             return false;
         }
-		String leadPhone = LeadTriggerHandler.normalizePhone(leadRecord.Phone);
-        String leadMobile = LeadTriggerHandler.normalizePhone(leadRecord.MobilePhone);
-    
-        String contactPhone = LeadTriggerHandler.normalizePhone(contactRecord.Phone);
-        String contactMobile = LeadTriggerHandler.normalizePhone(contactRecord.MobilePhone);
-    
+        String leadPhone = normalizePhone(leadRecord.Phone);
+        String leadMobile = normalizePhone(leadRecord.MobilePhone);
+
+        String contactPhone = normalizePhone(contactRecord.Phone);
+        String contactMobile = normalizePhone(contactRecord.MobilePhone);
+
         return leadPhone == contactPhone && leadMobile == contactMobile;
     }
 
@@ -735,6 +821,215 @@ public without sharing class LeadConversionTransactionService {
             WHERE Id IN :accountIds
             WITH SYSTEM_MODE
         ]);
+    }
+
+    // =====================================================================
+    // Own copies of the matching helpers (formerly in LeadTriggerHandler)
+    // =====================================================================
+
+    /** An existing customer found by phone, WhatsApp number or email. */
+    public class Customer {
+        public Id accountId;
+        public String accountName;
+        /** Account owner, or null when the owner is inactive. */
+        public Id ownerId;
+        public Id contactId;
+    }
+
+    /** "<First Name> <Last Name>" */
+    private static String personName(Lead leadRecord) {
+        List<String> parts = new List<String>();
+        if (String.isNotBlank(leadRecord.FirstName)) {
+            parts.add(leadRecord.FirstName.trim());
+        }
+        if (String.isNotBlank(leadRecord.LastName)) {
+            parts.add(leadRecord.LastName.trim());
+        }
+        return String.join(parts, ' ');
+    }
+
+    /**
+     * True when Company was filled in by the system rather than typed by a
+     * user: blank, "<Name> - B2C", "<Name> B2C (<Lead Number>)" or the
+     * earlier "<Name> Family (<Lead Number>)" and "<Name> - B2C-<Lead Number>".
+     */
+    private static Boolean isSystemCompany(String company) {
+        return String.isBlank(company)
+            || Pattern.matches('(?i).* - B2[CB](-[0-9]+)?|.* (B2C|B2B|Family) [(][0-9]+[)]', company.trim());
+    }
+
+    /**
+     * The 10-digit form of a phone number: spaces, dashes, brackets and dots
+     * removed, then a leading +91 or 91 dropped when 12 digits remain.
+     * Anything else (letters, other country codes, wrong length) comes back
+     * cleaned but not 10 digits, so isValidPhone() rejects it.
+     */
+    private static String normalizePhone(String phone) {
+        if (String.isBlank(phone)) {
+            return phone;
+        }
+
+        String cleaned = phone.replaceAll('[\\s\\-().]', '');
+        Boolean hasPlus = cleaned.startsWith('+');
+        String digits = hasPlus ? cleaned.substring(1) : cleaned;
+
+        if (!digits.isNumeric()) {
+            return phone.trim();
+        }
+        if (digits.length() == 12 && digits.startsWith('91')) {
+            return digits.substring(2);
+        }
+        return hasPlus ? '+' + digits : digits;
+    }
+
+    /** True for a 10-digit number. */
+    private static Boolean isValidPhone(String normalizedPhone) {
+        return normalizedPhone != null && Pattern.matches('[0-9]{10}', normalizedPhone);
+    }
+
+    /** The Lead's Phone and WhatsApp Number (MobilePhone) as 10 digits, the valid ones only. */
+    private static List<String> phonesOf(Lead leadRecord) {
+        List<String> phones = new List<String>();
+        for (String phone : new List<String>{ normalizePhone(leadRecord.Phone), normalizePhone(leadRecord.MobilePhone) }) {
+            if (isValidPhone(phone) && !phones.contains(phone)) {
+                phones.add(phone);
+            }
+        }
+        return phones;
+    }
+
+    /** phoneKey() of the Lead's Phone and WhatsApp Number, then emailKey() of its Email. */
+    private static List<String> matchKeysOf(Lead leadRecord) {
+        List<String> keys = new List<String>();
+        for (String phone : phonesOf(leadRecord)) {
+            keys.add(phoneKey(phone));
+        }
+        if (String.isNotBlank(leadRecord.Email)) {
+            keys.add(emailKey(leadRecord.Email));
+        }
+        return keys;
+    }
+
+    private static String phoneKey(String normalizedPhone) {
+        return 'phone:' + normalizedPhone;
+    }
+
+    private static String emailKey(String email) {
+        return 'email:' + email.trim().toLowerCase();
+    }
+
+    /** Forms a 10-digit number is commonly stored in on Accounts and Contacts. */
+    private static Set<String> storedFormsOf(Set<String> normalizedPhones) {
+        Set<String> forms = new Set<String>();
+        for (String phone : normalizedPhones) {
+            if (!isValidPhone(phone)) {
+                continue;
+            }
+            String spaced = phone.left(5) + ' ' + phone.right(5);
+            forms.addAll(new List<String>{
+                phone,
+                '+91' + phone,
+                '91' + phone,
+                '0' + phone,
+                '+91-' + phone,
+                '+91 ' + phone,
+                '+91 ' + spaced,
+                spaced
+            });
+        }
+        return forms;
+    }
+
+    /** phoneKey() of a stored phone when it is one of the numbers searched for, else null. */
+    private static String phoneMatchKey(String storedPhone, Set<String> normalizedPhones) {
+        if (String.isBlank(storedPhone) || normalizedPhones == null) {
+            return null;
+        }
+        String normalized = normalizePhone(storedPhone);
+        return normalizedPhones.contains(normalized) ? phoneKey(normalized) : null;
+    }
+
+    private static void putIfAbsent(Map<String, Customer> customers, String key, Customer customer) {
+        if (key != null && !customers.containsKey(key)) {
+            customers.put(key, customer);
+        }
+    }
+
+    private static Set<String> lowerCased(Set<String> values) {
+        Set<String> lowered = new Set<String>();
+        if (values == null) {
+            return lowered;
+        }
+        for (String value : values) {
+            if (String.isNotBlank(value)) {
+                lowered.add(value.trim().toLowerCase());
+            }
+        }
+        return lowered;
+    }
+
+    /**
+     * Existing customers for the given phones (10-digit form) and emails,
+     * keyed by phoneKey() / emailKey(). A Contact match wins over an Account
+     * match, because it identifies the person as well as the household; among
+     * several matches the most recently modified wins.
+     */
+    private static Map<String, Customer> findCustomers(Set<String> normalizedPhones, Set<String> emails) {
+        Map<String, Customer> customers = new Map<String, Customer>();
+        Set<String> phoneForms = storedFormsOf(normalizedPhones == null ? new Set<String>() : normalizedPhones);
+        Set<String> lowerEmails = lowerCased(emails);
+
+        if (phoneForms.isEmpty() && lowerEmails.isEmpty()) {
+            return customers;
+        }
+
+        for (Contact contactRecord : [
+            SELECT Id, Name, Phone, MobilePhone, Email,
+                   AccountId, Account.Name, Account.OwnerId, Account.Owner.IsActive
+            FROM Contact
+            WHERE Phone IN :phoneForms
+               OR MobilePhone IN :phoneForms
+               OR Email IN :lowerEmails
+            WITH SYSTEM_MODE
+            ORDER BY LastModifiedDate DESC
+        ]) {
+            Customer customer = new Customer();
+            customer.contactId = contactRecord.Id;
+            customer.accountId = contactRecord.AccountId;
+            customer.accountName = contactRecord.AccountId == null ? contactRecord.Name : contactRecord.Account.Name;
+            customer.ownerId = contactRecord.AccountId != null && contactRecord.Account.Owner.IsActive
+                ? contactRecord.Account.OwnerId
+                : null;
+
+            putIfAbsent(customers, phoneMatchKey(contactRecord.Phone, normalizedPhones), customer);
+            putIfAbsent(customers, phoneMatchKey(contactRecord.MobilePhone, normalizedPhones), customer);
+            if (String.isNotBlank(contactRecord.Email) && lowerEmails.contains(contactRecord.Email.toLowerCase())) {
+                putIfAbsent(customers, emailKey(contactRecord.Email), customer);
+            }
+        }
+
+        for (Account accountRecord : [
+            SELECT Id, Name, Phone, WhatsApp_Number__c, Email__c, OwnerId, Owner.IsActive
+            FROM Account
+            WHERE Phone IN :phoneForms
+               OR WhatsApp_Number__c IN :phoneForms
+               OR Email__c IN :lowerEmails
+            WITH SYSTEM_MODE
+            ORDER BY LastModifiedDate DESC
+        ]) {
+            Customer customer = new Customer();
+            customer.accountId = accountRecord.Id;
+            customer.accountName = accountRecord.Name;
+            customer.ownerId = accountRecord.Owner.IsActive ? accountRecord.OwnerId : null;
+
+            putIfAbsent(customers, phoneMatchKey(accountRecord.Phone, normalizedPhones), customer);
+            putIfAbsent(customers, phoneMatchKey(accountRecord.WhatsApp_Number__c, normalizedPhones), customer);
+            if (String.isNotBlank(accountRecord.Email__c) && lowerEmails.contains(accountRecord.Email__c.toLowerCase())) {
+                putIfAbsent(customers, emailKey(accountRecord.Email__c), customer);
+            }
+        }
+
+        return customers;
     }
 
     // =====================================================================
@@ -788,8 +1083,8 @@ public without sharing class LeadConversionTransactionService {
         if (businessTypeOf(leadRecord) == BUSINESS_TYPE_B2B) {
             // A typed Company is the business name; a system Company means a
             // B2B Lead with no company name, so use the person's name.
-            return LeadTriggerHandler.isSystemCompany(leadRecord.Company)
-                ? LeadTriggerHandler.personName(leadRecord) + ' B2B'
+            return isSystemCompany(leadRecord.Company)
+                ? personName(leadRecord) + ' B2B'
                 : leadRecord.Company.trim();
         }
         return familyAccountName(leadRecord.FirstName, leadRecord.LastName);
@@ -898,7 +1193,7 @@ public without sharing class LeadConversionTransactionService {
         if (leadRecord.Business_Type__c == BUSINESS_TYPE_B2B || leadRecord.Business_Type__c == BUSINESS_TYPE_B2C) {
             return leadRecord.Business_Type__c;
         }
-        return LeadTriggerHandler.isSystemCompany(leadRecord.Company) ? BUSINESS_TYPE_B2C : BUSINESS_TYPE_B2B;
+        return isSystemCompany(leadRecord.Company) ? BUSINESS_TYPE_B2C : BUSINESS_TYPE_B2B;
     }
 
     private static Boolean isOwnedByUser(Lead leadRecord) {
@@ -925,18 +1220,116 @@ public without sharing class LeadConversionTransactionService {
     }
 
     /**
-     * Bill Number is the only unique field on Transaction Record, so a
-     * duplicate-value error is always the bill number; say so plainly (the
-     * platform's message does not always name the field).
+     * Bill Number is the only unique field the conversion fills on the
+     * Order, so a duplicate-value error is always the bill number; say so
+     * plainly (the platform's message does not always name the field).
      */
-    private static String billMessageFrom(Transaction_Record__c bill, List<Database.Error> errors) {
+    private static String orderMessageFrom(Order orderRecord, List<Database.Error> errors) {
         for (Database.Error error : errors) {
             if (error.getStatusCode() == StatusCode.DUPLICATE_VALUE) {
-                return 'A bill with Bill Number ' + bill.Bill_Number__c + ' already exists.';
+                return 'A bill with Bill Number ' + orderRecord.Bill_Number__c + ' already exists.';
             }
         }
         String message = messageFrom(errors);
-        // The bill trigger already explains its rejections in full.
+        // The Order trigger explains its own rejections in full.
         return message.startsWith('The bill was not saved: ') ? message : 'The bill could not be saved: ' + message;
+    }
+
+    // =====================================================================
+    // The bill as an Order
+    // =====================================================================
+
+    /** True when a line names no product to price and save. */
+    private static Boolean lineWithoutProduct(List<OrderItem> lines) {
+        for (OrderItem line : lines) {
+            if (line == null || line.Product2Id == null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The active Standard Price Book entry of every product on the pending
+     * requests' lines. A product without one fails its request, because an
+     * Order Product cannot be saved without a price. Products that came from
+     * Shopify always carry one (ShopifyProductSyncBatch creates it), and the
+     * SKU Searcher offers only those.
+     */
+    private static Map<Id, PricebookEntry> standardPrices(
+        List<Integer> pending,
+        List<ConvertRequest> requests,
+        Map<Integer, String> failures
+    ) {
+        Set<Id> productIds = new Set<Id>();
+        for (Integer i : pending) {
+            for (OrderItem line : requests[i].lines) {
+                productIds.add(line.Product2Id);
+            }
+        }
+
+        Map<Id, PricebookEntry> prices = new Map<Id, PricebookEntry>();
+        for (PricebookEntry price : [
+            SELECT Id, Product2Id, UnitPrice
+            FROM PricebookEntry
+            WHERE Pricebook2Id = :standardPriceBookId() AND Product2Id IN :productIds AND IsActive = true
+            WITH SYSTEM_MODE
+        ]) {
+            prices.put(price.Product2Id, price);
+        }
+
+        Set<Id> unpriced = new Set<Id>(productIds);
+        unpriced.removeAll(prices.keySet());
+        if (unpriced.isEmpty()) {
+            return prices;
+        }
+
+        Map<Id, Product2> names = new Map<Id, Product2>([
+            SELECT Id, Name FROM Product2 WHERE Id IN :unpriced WITH SYSTEM_MODE
+        ]);
+        for (Integer i : pending) {
+            for (OrderItem line : requests[i].lines) {
+                if (!prices.containsKey(line.Product2Id)) {
+                    Product2 product = names.get(line.Product2Id);
+                    failures.put(i, 'The product "' + (product == null ? String.valueOf(line.Product2Id) : product.Name)
+                        + '" has no price in the Standard Price Book, so it cannot be put on the bill.');
+                    break;
+                }
+            }
+        }
+        return prices;
+    }
+
+    private static Id standardPriceBook;
+
+    private static Id standardPriceBookId() {
+        if (standardPriceBook == null) {
+            standardPriceBook = Test.isRunningTest()
+                ? Test.getStandardPricebookId()
+                : [SELECT Id FROM Pricebook2 WHERE IsStandard = TRUE WITH SYSTEM_MODE LIMIT 1].Id;
+        }
+        return standardPriceBook;
+    }
+
+    private static Boolean orderRecordTypeRead = false;
+    private static Id orderRecordType;
+
+    /**
+     * The "Order" record type, when the org has one: found by developer name,
+     * so nothing depends on the package that happens to provide it (in UAT it
+     * comes from HIC_ShopifySync). Null when the org has none.
+     */
+    private static Id orderRecordTypeId() {
+        if (!orderRecordTypeRead) {
+            orderRecordTypeRead = true;
+            List<RecordType> types = [
+                SELECT Id FROM RecordType
+                WHERE SobjectType = 'Order' AND DeveloperName = 'Order_Record' AND IsActive = true
+                WITH SYSTEM_MODE
+                LIMIT 1
+            ];
+            orderRecordType = types.isEmpty() ? null : types[0].Id;
+        }
+        return orderRecordType;
     }
 }

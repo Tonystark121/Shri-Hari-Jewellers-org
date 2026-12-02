@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Bill_Amount__c</fullName>
+    <description>What the sale was worth: the bill amount entered at the store, or the Shopify total_price. Loyalty points are earned on this figure less voucher and points redeemed.</description>
+    <label>Bill Amount</label>
+    <precision>18</precision>
+    <required>false</required>
+    <scale>2</scale>
+    <type>Currency</type>
+</CustomField>

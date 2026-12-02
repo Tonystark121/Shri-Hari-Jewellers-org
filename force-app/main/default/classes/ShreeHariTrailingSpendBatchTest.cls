@@ -24,14 +24,17 @@ private class ShreeHariTrailingSpendBatchTest {
         return new Account(Name = name, Last_12M_Spend__c = storedSpend);
     }
 
-    /** A purchase of `amount`, dated `daysAgo` days before now. */
-    private static Transaction_Record__c purchase(Id accountId, Decimal amount, Integer daysAgo) {
+    /** A paid order of `amount`, dated `daysAgo` days before now. */
+    private static Order purchase(Id accountId, Decimal amount, Integer daysAgo) {
         billCounter++;
-        return new Transaction_Record__c(
-            Account__c = accountId,
-            Amount__c = amount,
+        return new Order(
+            AccountId = accountId,
+            Bill_Amount__c = amount,
             Bill_Number__c = 'BILL-' + String.valueOf(billCounter).leftPad(6, '0'),
-            Transaction_Date__c = Datetime.now().addDays(-daysAgo)
+            Purchase_Date__c = Datetime.now().addDays(-daysAgo),
+            EffectiveDate = Date.today(),
+            Status = 'Draft',
+            Payment_Status__c = 'paid'
         );
     }
 
@@ -74,13 +77,13 @@ private class ShreeHariTrailingSpendBatchTest {
         }
         insert households;
 
-        List<Transaction_Record__c> purchases = new List<Transaction_Record__c>();
+        List<Order> purchases = new List<Order>();
         for (Account acct : households) {
             // Split across two bills, so the job has to sum rather than read one.
             purchases.add(purchase(acct.Id, spendByName.get(acct.Name) * 0.4, 300));
             purchases.add(purchase(acct.Id, spendByName.get(acct.Name) * 0.6, 10));
         }
-        insert purchases;
+        insert as system purchases;
 
         runBatch();
 
@@ -142,7 +145,7 @@ private class ShreeHariTrailingSpendBatchTest {
     static void ignoresBillingOlderThanTheWindow() {
         Account acct = household('Lapsed Spender', null);
         insert acct;
-        insert new List<Transaction_Record__c>{
+        insert as system new List<Order>{
             purchase(acct.Id, 200000.00, 400), // well outside the window
             purchase(acct.Id, 366.00, 366),    // a day past the edge
             purchase(acct.Id, 5000.00, 30)     // inside
@@ -159,8 +162,8 @@ private class ShreeHariTrailingSpendBatchTest {
         Assert.areEqual('Silver', refreshed.Customer_Tier__c, 'A lapsed Diamond falls back to Silver');
         Assert.areEqual(
             205366.00,
-            [SELECT CLV__c FROM Account WHERE Id = :acct.Id].CLV__c,
-            'Lifetime CLV still counts every purchase'
+            [SELECT CLV__c FROM Account WHERE Id = :acct.Id WITH SYSTEM_MODE].CLV__c,
+            'Lifetime CLV still counts every purchase - kept by the trigger in real time, not by this batch'
         );
     }
 
@@ -174,7 +177,7 @@ private class ShreeHariTrailingSpendBatchTest {
     static void countsBillingRaisedToday() {
         Account acct = household('Bought This Morning', null);
         insert acct;
-        insert purchase(acct.Id, 30000.00, 0);
+        insert as system purchase(acct.Id, 30000.00, 0);
 
         runBatch();
 
@@ -191,32 +194,12 @@ private class ShreeHariTrailingSpendBatchTest {
         );
     }
 
-    /**
-     * The window is exactly 365 days: from (today - 364 days) 00:00:00 up to,
-     * but not including, tomorrow 00:00:00. Nothing dated tomorrow is inside.
-     */
-    @IsTest
-    static void theWindowIsTheLast365DaysEndingAtMidnightTonight() {
-        Date today = Date.newInstance(2026, 11, 12);
-
-        Assert.areEqual(
-            Datetime.newInstance(Date.newInstance(2025, 11, 13), Time.newInstance(0, 0, 0, 0)),
-            ShreeHariTrailingSpendBatch.windowStartFor(today),
-            'Starts at midnight 364 days before today'
-        );
-        Assert.areEqual(
-            Datetime.newInstance(Date.newInstance(2026, 11, 13), Time.newInstance(0, 0, 0, 0)),
-            ShreeHariTrailingSpendBatch.windowEndExclusiveFor(today),
-            'Ends at midnight tonight, the first instant of tomorrow'
-        );
-    }
-
     @IsTest
     static void demotesAHouseholdWhoseWindowHasEmptied() {
         // Yesterday's figure, with the purchase behind it now aged out.
         Account acct = household('Aged Out', 150000.00);
         insert acct;
-        insert purchase(acct.Id, 150000.00, 400);
+        insert as system purchase(acct.Id, 150000.00, 400);
 
         runBatch();
 
@@ -229,7 +212,7 @@ private class ShreeHariTrailingSpendBatchTest {
     static void correctsAFigureThatDriftedOutOfDate() {
         Account acct = household('Drifted', 999.00);
         insert acct;
-        insert purchase(acct.Id, 40000.00, 5);
+        insert as system purchase(acct.Id, 40000.00, 5);
 
         runBatch();
 
@@ -242,7 +225,7 @@ private class ShreeHariTrailingSpendBatchTest {
     static void countsReturnsAgainstTheWindow() {
         Account acct = household('Returned Goods', null);
         insert acct;
-        insert new List<Transaction_Record__c>{
+        insert as system new List<Order>{
             purchase(acct.Id, 30000.00, 20),
             purchase(acct.Id, -25000.00, 10) // return credited back at the POS
         };
@@ -268,12 +251,12 @@ private class ShreeHariTrailingSpendBatchTest {
         }
         insert households;
 
-        List<Transaction_Record__c> purchases = new List<Transaction_Record__c>();
+        List<Order> purchases = new List<Order>();
         for (Account acct : households) {
             purchases.add(purchase(acct.Id, 6000.00, 100));
             purchases.add(purchase(acct.Id, 6000.00, 50));
         }
-        insert purchases;
+        insert as system purchases;
 
         List<Account> scope = [
             SELECT Id, Last_12M_Spend__c
@@ -319,7 +302,7 @@ private class ShreeHariTrailingSpendBatchTest {
         Account neverPurchased = household('Never Purchased', null);
         insert new List<Account>{ unchanged, moved, cleared, neverPurchased };
 
-        insert new List<Transaction_Record__c>{
+        insert as system new List<Order>{
             purchase(unchanged.Id, 8000.00, 30), // still the stored figure
             purchase(moved.Id, 9000.00, 30)      // a different figure
             // 'Cleared' and 'Never Purchased' have nothing inside the window.
@@ -362,7 +345,7 @@ private class ShreeHariTrailingSpendBatchTest {
     static void schedulableEntryPointLaunchesTheBatch() {
         Account acct = household('Scheduled Run', null);
         insert acct;
-        insert purchase(acct.Id, 30000.00, 15);
+        insert as system purchase(acct.Id, 30000.00, 15);
 
         Test.startTest();
         new ShreeHariTrailingSpendBatch().execute((SchedulableContext) null);

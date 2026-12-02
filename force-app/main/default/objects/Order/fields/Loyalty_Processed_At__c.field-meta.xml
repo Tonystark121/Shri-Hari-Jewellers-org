@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Loyalty_Processed_At__c</fullName>
+    <description>Stamped when the Order earned its loyalty points, so an Order sent or edited again never earns twice.</description>
+    <label>Loyalty Processed At</label>
+    <required>false</required>
+    <type>DateTime</type>
+</CustomField>

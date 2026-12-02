@@ -5,8 +5,9 @@
  * example's own numbers, so a failure points at a line in the document rather
  * than at an invented scenario.
  *
- * Everything runs through the trigger, because processEarn() is the only way
- * into the engine. Account.Customer_Tier__c is a formula over Last_12M_Spend__c
+ * Everything runs through the Order trigger, because processEarn() is the
+ * only way into the engine. A bill is a paid Order: the helpers insert
+ * Orders already paid, which is the moment the engine runs. Account.Customer_Tier__c is a formula over Last_12M_Spend__c
  * that the nightly batch maintains, so the tests set Last_12M_Spend__c directly
  * to put a household in a known tier — which is what the batch would have done
  * overnight.
@@ -17,20 +18,9 @@
  * redeem is given its points through withPoints(), which backs the balance
  * with a lot.
  *
- * Independence from other automation:
- *
- *   - Loyalty Record: an org may or may not have the "Account: Create Loyalty
- *     Record" flow active. The tests never assume it. ensureLoyaltyRecord()
- *     uses the household's record when the flow made one and creates it
- *     otherwise, so the tests behave the same either way.
- *
- *   - Net Amount: bills never set it. TransactionTriggerHandler stamps it on
- *     every bill before it is saved, so the tests prove the engine earns on
- *     the figure the system worked out.
- *
- *   - System-maintained objects: setup data on Loyalty_Record__c and
- *     Loyalty_Transaction__c is written in system mode, like the engine does,
- *     so the result does not depend on the running user's field-level security.
+ * Every Account gets its Loyalty Record from the "Account: Create Loyalty
+ * Record" flow as soon as it is inserted, so tests set an opening balance on
+ * that record (openingBalance() + update) rather than inserting their own.
  */
 @IsTest
 private class LoyaltyEngineTest {
@@ -47,49 +37,31 @@ private class LoyaltyEngineTest {
     }
 
     /** A bill of `amount` on which POS reports `pointsRedeemed` points spent (0 for none). */
-    private static Transaction_Record__c bill(Id accountId, Decimal amount, Integer pointsRedeemed) {
+    private static Order bill(Id accountId, Decimal amount, Integer pointsRedeemed) {
         billCounter++;
-        return new Transaction_Record__c(
-            Account__c = accountId,
-            Amount__c = amount,
+        return new Order(
+            AccountId = accountId,
+            Bill_Amount__c = amount,
             Points_Redeemed__c = pointsRedeemed,
             Bill_Number__c = 'BILL-' + String.valueOf(billCounter).leftPad(6, '0'),
-            Transaction_Date__c = Datetime.now()
+            Purchase_Date__c = Datetime.now(),
+            EffectiveDate = Date.today(),
+            Status = 'Draft',
+            Payment_Status__c = 'paid'
         );
     }
 
     /**
-     * The household's Loyalty Record: the one the Account flow created when
-     * it is active, otherwise a new one. Never creates a second record.
+     * The Loyalty Record the Account flow created for this household, with
+     * an opening balance of `points`. Not saved: the caller updates it.
      */
-    private static Loyalty_Record__c ensureLoyaltyRecord(Id accountId) {
-        List<Loyalty_Record__c> existing = [
+    private static Loyalty_Record__c openingBalance(Id accountId, Integer points) {
+        Loyalty_Record__c loyalty = [
             SELECT Id, Account__c
             FROM Loyalty_Record__c
             WHERE Account__c = :accountId
-            WITH SYSTEM_MODE
             LIMIT 1
         ];
-        if (!existing.isEmpty()) {
-            return existing[0];
-        }
-
-        Loyalty_Record__c created = new Loyalty_Record__c(
-            Account__c = accountId,
-            Points_Balance__c = 0,
-            Total_Points_Earned__c = 0,
-            Total_Points_Redeemed__c = 0
-        );
-        insert as system created;
-        return created;
-    }
-
-    /**
-     * The household's Loyalty Record with an opening balance of `points`.
-     * Not saved: the caller updates it.
-     */
-    private static Loyalty_Record__c openingBalance(Id accountId, Integer points) {
-        Loyalty_Record__c loyalty = ensureLoyaltyRecord(accountId);
         loyalty.Points_Balance__c = points;
         loyalty.Total_Points_Earned__c = points;
         loyalty.Total_Points_Redeemed__c = 0;
@@ -117,15 +89,15 @@ private class LoyaltyEngineTest {
     /** A household holding `points`, all in one lot earned 30 days ago. */
     private static Loyalty_Record__c withPoints(Id accountId, Integer points) {
         Loyalty_Record__c loyalty = openingBalance(accountId, points);
-        update as system loyalty;
-        Loyalty_Transaction__c lot = earnedLot(loyalty.Id, points, Date.today().addDays(-30));
-        insert as system lot;
+        update loyalty;
+        insert earnedLot(loyalty.Id, points, Date.today().addDays(-30));
         return loyalty;
     }
 
     /** Why the bill was rejected, or null when it saved. */
-    private static String saveError(Transaction_Record__c transactionRecord) {
-        Database.SaveResult result = Database.insert(transactionRecord, false);
+    /** Why the bill was rejected, or null when it saved. System mode: the new Order fields carry no field-level security until granted. */
+    private static String saveError(Order transactionRecord) {
+        Database.SaveResult result = Database.insert(transactionRecord, false, AccessLevel.SYSTEM_MODE);
         return result.isSuccess() ? null : result.getErrors()[0].getMessage();
     }
 
@@ -145,7 +117,7 @@ private class LoyaltyEngineTest {
             SELECT Id, Transaction_Type__c, Status__c, Points_Earned__c,
                    Remaining_Points__c, Credit_Date__c, Expiry_Date__c,
                    Earning_Tier__c, Earning_Rate__c, Net_Loyalty_Amount__c,
-                   Redemption_Value__c, Transaction_Record__c, Processed_Date__c
+                   Redemption_Value__c, Order__c, Processed_Date__c
             FROM Loyalty_Transaction__c
             WHERE Loyalty_Record__r.Account__c = :accountId
             WITH SYSTEM_MODE
@@ -158,11 +130,11 @@ private class LoyaltyEngineTest {
             SELECT Id, Transaction_Type__c, Status__c, Points_Earned__c,
                    Remaining_Points__c, Credit_Date__c, Expiry_Date__c,
                    Earning_Tier__c, Earning_Rate__c, Net_Loyalty_Amount__c,
-                   Redemption_Value__c, Transaction_Record__c, Processed_Date__c
+                   Redemption_Value__c, Order__c, Processed_Date__c
             FROM Loyalty_Transaction__c
             WHERE Loyalty_Record__r.Account__c = :accountId
             AND Transaction_Type__c = :transactionType
-            AND Transaction_Record__c != null
+            AND Order__c != null
             WITH SYSTEM_MODE
         ];
     }
@@ -181,7 +153,7 @@ private class LoyaltyEngineTest {
         insert acct;
 
         Test.startTest();
-        insert bill(acct.Id, 1600, 0);
+        insert as system bill(acct.Id, 1600, 0);
         Test.stopTest();
 
         Loyalty_Record__c loyalty = loyaltyFor(acct.Id);
@@ -204,7 +176,7 @@ private class LoyaltyEngineTest {
         insert new List<Account>{ silver, gold, platinum, diamond };
 
         Test.startTest();
-        insert new List<Transaction_Record__c>{
+        insert as system new List<Order>{
             bill(silver.Id, 10000, 0),
             bill(gold.Id, 10000, 0),
             bill(platinum.Id, 10000, 0),
@@ -229,11 +201,10 @@ private class LoyaltyEngineTest {
     static void testEarnsAtTheTierHeldBeforeTheBill() {
         Account acct = household('Fourth Purchase', 8800);
         insert acct;
-        Loyalty_Record__c opening = openingBalance(acct.Id, 176);
-        update as system opening;
+        update openingBalance(acct.Id, 176);
 
         Test.startTest();
-        insert bill(acct.Id, 2400, 0);
+        insert as system bill(acct.Id, 2400, 0);
         Test.stopTest();
 
         Assert.areEqual(
@@ -250,7 +221,7 @@ private class LoyaltyEngineTest {
         insert acct;
 
         Test.startTest();
-        insert bill(acct.Id, 3099, 0);
+        insert as system bill(acct.Id, 3099, 0);
         Test.stopTest();
 
         Assert.areEqual(
@@ -267,7 +238,7 @@ private class LoyaltyEngineTest {
         insert acct;
 
         Test.startTest();
-        insert bill(acct.Id, 5000, 0);
+        insert as system bill(acct.Id, 5000, 0);
         Test.stopTest();
 
         Assert.areEqual(100, loyaltyFor(acct.Id).Points_Balance__c, 'Entry tier is Silver at 2%');
@@ -280,7 +251,7 @@ private class LoyaltyEngineTest {
         insert acct;
 
         Test.startTest();
-        insert bill(acct.Id, 0, 0);
+        insert as system bill(acct.Id, 0, 0);
         Test.stopTest();
 
         Loyalty_Record__c loyalty = loyaltyFor(acct.Id);
@@ -297,13 +268,13 @@ private class LoyaltyEngineTest {
         }
         insert households;
 
-        List<Transaction_Record__c> bills = new List<Transaction_Record__c>();
+        List<Order> bills = new List<Order>();
         for (Account acct : households) {
             bills.add(bill(acct.Id, 5000, 0));
         }
 
         Test.startTest();
-        insert bills;
+        insert as system bills;
         Test.stopTest();
 
         Assert.areEqual(
@@ -333,7 +304,7 @@ private class LoyaltyEngineTest {
         withPoints(acct.Id, 112);
 
         Test.startTest();
-        insert bill(acct.Id, 3200, 112);
+        insert as system bill(acct.Id, 3200, 112);
         Test.stopTest();
 
         Loyalty_Record__c loyalty = loyaltyFor(acct.Id);
@@ -358,24 +329,23 @@ private class LoyaltyEngineTest {
         insert acct;
         withPoints(acct.Id, 112);
 
-        Transaction_Record__c redeeming = bill(acct.Id, 3200, 112);
-        Transaction_Record__c plain = bill(acct.Id, 1500, 0);
-        plain.Transaction_Date__c = Datetime.now().addMinutes(1);
+        Order redeeming = bill(acct.Id, 3200, 112);
+        Order plain = bill(acct.Id, 1500, 0);
+        plain.Purchase_Date__c = Datetime.now().addMinutes(1);
 
         Test.startTest();
-        insert new List<Transaction_Record__c>{ redeeming, plain };
+        insert as system new List<Order>{ redeeming, plain };
         Test.stopTest();
 
-        Map<Id, Transaction_Record__c> saved = new Map<Id, Transaction_Record__c>([
+        Map<Id, Order> saved = new Map<Id, Order>([
             SELECT Id, Points_Redeemed__c, Net_Amount__c, Voucher_Discount__c
-            FROM Transaction_Record__c
-            WHERE Account__c = :acct.Id
+            FROM Order
+            WHERE AccountId = :acct.Id
             WITH SYSTEM_MODE
         ]);
-        Decimal voucherDiscount = saved.get(redeeming.Id).Voucher_Discount__c;
         Assert.areEqual(112, saved.get(redeeming.Id).Points_Redeemed__c, 'All 112 points were spent on the bill');
         Assert.areEqual(3088, saved.get(redeeming.Id).Net_Amount__c, '3,200 - 112');
-        Assert.isTrue(voucherDiscount == null || voucherDiscount == 0, 'No voucher on this bill');
+        Assert.areEqual(0, saved.get(redeeming.Id).Voucher_Discount__c, 'No voucher on this bill');
         Assert.areEqual(0, saved.get(plain.Id).Points_Redeemed__c, 'Nothing redeemed');
         Assert.areEqual(1500, saved.get(plain.Id).Net_Amount__c, 'Net Amount equals Amount without a redemption');
     }
@@ -390,10 +360,10 @@ private class LoyaltyEngineTest {
         Account acct = household('Method Two Ledger', 5600);
         insert acct;
         withPoints(acct.Id, 112);
-        Transaction_Record__c purchase = bill(acct.Id, 3200, 112);
+        Order purchase = bill(acct.Id, 3200, 112);
 
         Test.startTest();
-        insert purchase;
+        insert as system purchase;
         Test.stopTest();
 
         List<Loyalty_Transaction__c> ledger = ledgerFor(acct.Id);
@@ -409,7 +379,7 @@ private class LoyaltyEngineTest {
         Assert.areEqual(112, redeemed.Points_Earned__c, 'Points spent');
         Assert.areEqual(0, redeemed.Remaining_Points__c, 'A redemption is not a lot');
         Assert.areEqual(112, redeemed.Redemption_Value__c, 'Rs 1 per point');
-        Assert.areEqual(purchase.Id, redeemed.Transaction_Record__c, 'Linked to the bill');
+        Assert.areEqual(purchase.Id, redeemed.Order__c, 'Linked to the bill');
         Assert.isNotNull(redeemed.Processed_Date__c, 'Processed date is stamped');
 
         Loyalty_Transaction__c earned = ledgerRow(acct.Id, 'Earn');
@@ -421,7 +391,7 @@ private class LoyaltyEngineTest {
         Assert.areEqual('Silver', earned.Earning_Tier__c, 'Tier snapshot');
         Assert.areEqual(2, earned.Earning_Rate__c, 'Rate snapshot');
         Assert.areEqual(3088, earned.Net_Loyalty_Amount__c, 'Earned on the bill less the points spent');
-        Assert.areEqual(purchase.Id, earned.Transaction_Record__c, 'Linked to the bill');
+        Assert.areEqual(purchase.Id, earned.Order__c, 'Linked to the bill');
     }
 
     /** A bill with no points reported earns on the whole bill and spends nothing. */
@@ -429,11 +399,10 @@ private class LoyaltyEngineTest {
     static void testNoPointsReportedLeavesTheBalanceAlone() {
         Account acct = household('Saving Up', 5000);
         insert acct;
-        Loyalty_Record__c opening = openingBalance(acct.Id, 500);
-        update as system opening;
+        update openingBalance(acct.Id, 500);
 
         Test.startTest();
-        insert bill(acct.Id, 3200, 0);
+        insert as system bill(acct.Id, 3200, 0);
         Test.stopTest();
 
         Loyalty_Record__c loyalty = loyaltyFor(acct.Id);
@@ -458,7 +427,7 @@ private class LoyaltyEngineTest {
         withPoints(acct.Id, 500);
 
         Test.startTest();
-        insert bill(acct.Id, 3200, 250);
+        insert as system bill(acct.Id, 3200, 250);
         Test.stopTest();
 
         Loyalty_Record__c loyalty = loyaltyFor(acct.Id);
@@ -478,7 +447,7 @@ private class LoyaltyEngineTest {
         withPoints(acct.Id, 99);
 
         Test.startTest();
-        insert bill(acct.Id, 1000, 40);
+        insert as system bill(acct.Id, 1000, 40);
         Test.stopTest();
 
         Assert.areEqual(40, loyaltyFor(acct.Id).Total_Points_Redeemed__c, 'Below the old 100 point minimum, still recorded');
@@ -501,13 +470,11 @@ private class LoyaltyEngineTest {
         Assert.isNotNull(error, 'Rejected');
         Assert.isTrue(error.contains('Points Redeemed (500) is more than the points this customer can use'), error);
         Assert.isTrue(error.contains('(300)'), 'Says how many are available: ' + error);
-        Assert.areEqual(0, [SELECT COUNT() FROM Transaction_Record__c], 'The bill is not saved');
+        Assert.areEqual(0, [SELECT COUNT() FROM Order], 'The bill is not saved');
         Assert.areEqual(300, loyaltyFor(acct.Id).Points_Balance__c, 'The balance is untouched');
     }
 
-    /**
-     * Points can never be more than the bill after the voucher discount.
-     */
+    /** Points can never be more than the bill after the voucher discount. */
     @IsTest
     static void testMorePointsThanTheBillRejectsTheBill() {
         Account acct = household('Points Rich', 5000);
@@ -523,9 +490,7 @@ private class LoyaltyEngineTest {
         Assert.areEqual(5000, loyaltyFor(acct.Id).Points_Balance__c, 'The balance is untouched');
     }
 
-    /**
-     * Points must be a whole number of 0 or more.
-     */
+    /** Points must be a whole number of 0 or more. */
     @IsTest
     static void testNegativePointsAreRejected() {
         Account acct = household('Negative', 5000);
@@ -535,7 +500,6 @@ private class LoyaltyEngineTest {
         String error = saveError(bill(acct.Id, 3200, -10));
         Test.stopTest();
 
-        Assert.isNotNull(error, 'Rejected');
         Assert.isTrue(error.contains('whole number of 0 or more'), error);
     }
 
@@ -547,7 +511,7 @@ private class LoyaltyEngineTest {
         withPoints(acct.Id, 900);
 
         Test.startTest();
-        insert bill(acct.Id, 800, 800);
+        insert as system bill(acct.Id, 800, 800);
         Test.stopTest();
 
         Loyalty_Record__c loyalty = loyaltyFor(acct.Id);
@@ -556,7 +520,7 @@ private class LoyaltyEngineTest {
         Assert.isNull(loyalty.Last_Transaction_Date__c, 'A redemption that earned nothing does not move the last earning date');
         Assert.areEqual(
             0,
-            [SELECT COUNT() FROM Loyalty_Transaction__c WHERE Loyalty_Record__r.Account__c = :acct.Id AND Transaction_Type__c = 'Earn' AND Transaction_Record__c != null],
+            [SELECT COUNT() FROM Loyalty_Transaction__c WHERE Loyalty_Record__r.Account__c = :acct.Id AND Transaction_Type__c = 'Earn' AND Order__c != null WITH SYSTEM_MODE],
             'No zero-point Earn event'
         );
     }
@@ -572,13 +536,13 @@ private class LoyaltyEngineTest {
         insert acct;
         Loyalty_Record__c opening = openingBalance(acct.Id, 500);
         opening.Last_Transaction_Date__c = Date.today();
-        update as system opening;
+        update opening;
 
-        Transaction_Record__c oldBill = bill(acct.Id, 3200, 0);
-        oldBill.Transaction_Date__c = Datetime.now().addDays(-10);
+        Order oldBill = bill(acct.Id, 3200, 0);
+        oldBill.Purchase_Date__c = Datetime.now().addDays(-10);
 
         Test.startTest();
-        insert oldBill;
+        insert as system oldBill;
         Test.stopTest();
 
         Loyalty_Record__c loyalty = loyaltyFor(acct.Id);
@@ -599,16 +563,15 @@ private class LoyaltyEngineTest {
         Account acct = household('Three Lots', 5000);
         insert acct;
         Loyalty_Record__c loyalty = openingBalance(acct.Id, 600);
-        update as system loyalty;
+        update loyalty;
 
         Loyalty_Transaction__c lt001 = earnedLot(loyalty.Id, 100, Date.today().addDays(-30));
         Loyalty_Transaction__c lt002 = earnedLot(loyalty.Id, 200, Date.today().addDays(-20));
         Loyalty_Transaction__c lt003 = earnedLot(loyalty.Id, 300, Date.today().addDays(-10));
-        List<Loyalty_Transaction__c> openingLots = new List<Loyalty_Transaction__c>{ lt003, lt001, lt002 };
-        insert as system openingLots;
+        insert new List<Loyalty_Transaction__c>{ lt003, lt001, lt002 };
 
         Test.startTest();
-        insert bill(acct.Id, 150, 150);
+        insert as system bill(acct.Id, 150, 150);
         Test.stopTest();
 
         Map<Id, Loyalty_Transaction__c> lots = new Map<Id, Loyalty_Transaction__c>([
@@ -642,17 +605,16 @@ private class LoyaltyEngineTest {
         Account acct = household('Leave Me Be', 5000);
         insert acct;
         Loyalty_Record__c loyalty = openingBalance(acct.Id, 400);
-        update as system loyalty;
+        update loyalty;
 
         Loyalty_Transaction__c oldest = earnedLot(loyalty.Id, 200, Date.today().addDays(-20));
         Loyalty_Transaction__c newest = earnedLot(loyalty.Id, 200, Date.today().addDays(-10));
-        List<Loyalty_Transaction__c> openingLots = new List<Loyalty_Transaction__c>{ oldest, newest };
-        insert as system openingLots;
+        insert new List<Loyalty_Transaction__c>{ oldest, newest };
 
         Datetime newestStampBefore = [SELECT SystemModstamp FROM Loyalty_Transaction__c WHERE Id = :newest.Id].SystemModstamp;
 
         Test.startTest();
-        insert bill(acct.Id, 150, 150);
+        insert as system bill(acct.Id, 150, 150);
         Test.stopTest();
 
         Loyalty_Transaction__c newestAfter = [SELECT Remaining_Points__c, SystemModstamp FROM Loyalty_Transaction__c WHERE Id = :newest.Id];
@@ -669,16 +631,15 @@ private class LoyaltyEngineTest {
         Account acct = household('Stale Points', 5000);
         insert acct;
         Loyalty_Record__c loyalty = openingBalance(acct.Id, 650);
-        update as system loyalty;
+        update loyalty;
 
         Loyalty_Transaction__c expired = earnedLot(loyalty.Id, 500, Date.today().addDays(-400));
         Loyalty_Transaction__c fresh = earnedLot(loyalty.Id, 150, Date.today().addDays(-10));
-        List<Loyalty_Transaction__c> openingLots = new List<Loyalty_Transaction__c>{ expired, fresh };
-        insert as system openingLots;
+        insert new List<Loyalty_Transaction__c>{ expired, fresh };
 
         Test.startTest();
         String tooMany = saveError(bill(acct.Id, 1000, 600));
-        insert bill(acct.Id, 1000, 150);
+        insert as system bill(acct.Id, 1000, 150);
         Test.stopTest();
 
         Assert.isTrue(tooMany.contains('(150)'), 'Only the unexpired 150 count as available: ' + tooMany);
@@ -704,14 +665,12 @@ private class LoyaltyEngineTest {
 
         Loyalty_Record__c lastDayLoyalty = openingBalance(lastDay.Id, 200);
         Loyalty_Record__c dayAfterLoyalty = openingBalance(dayAfter.Id, 200);
-        List<Loyalty_Record__c> openingRecords = new List<Loyalty_Record__c>{ lastDayLoyalty, dayAfterLoyalty };
-        update as system openingRecords;
+        update new List<Loyalty_Record__c>{ lastDayLoyalty, dayAfterLoyalty };
 
-        List<Loyalty_Transaction__c> openingLots = new List<Loyalty_Transaction__c>{
+        insert new List<Loyalty_Transaction__c>{
             earnedLot(lastDayLoyalty.Id, 200, Date.today().addDays(-365)),  // expires today
             earnedLot(dayAfterLoyalty.Id, 200, Date.today().addDays(-366))  // expired yesterday
         };
-        insert as system openingLots;
 
         Test.startTest();
         String lastDayError = saveError(bill(lastDay.Id, 1000, 200));
@@ -736,8 +695,7 @@ private class LoyaltyEngineTest {
 
         Loyalty_Record__c extendedLoyalty = openingBalance(extended.Id, 200);
         Loyalty_Record__c shortenedLoyalty = openingBalance(shortened.Id, 200);
-        List<Loyalty_Record__c> openingRecords = new List<Loyalty_Record__c>{ extendedLoyalty, shortenedLoyalty };
-        update as system openingRecords;
+        update new List<Loyalty_Record__c>{ extendedLoyalty, shortenedLoyalty };
 
         // Credited 400 days ago but still valid for another 30 days.
         Loyalty_Transaction__c extendedLot = earnedLot(extendedLoyalty.Id, 200, Date.today().addDays(-400));
@@ -747,8 +705,7 @@ private class LoyaltyEngineTest {
         Loyalty_Transaction__c shortenedLot = earnedLot(shortenedLoyalty.Id, 200, Date.today().addDays(-10));
         shortenedLot.Expiry_Date__c = Date.today().addDays(-1);
 
-        List<Loyalty_Transaction__c> openingLots = new List<Loyalty_Transaction__c>{ extendedLot, shortenedLot };
-        insert as system openingLots;
+        insert new List<Loyalty_Transaction__c>{ extendedLot, shortenedLot };
 
         Test.startTest();
         String extendedError = saveError(bill(extended.Id, 1000, 200));
@@ -770,21 +727,17 @@ private class LoyaltyEngineTest {
     static void testPointsEarnedOnABillCannotBeSpentOnIt() {
         Account acct = household('First Visit Redeemer', 5000);
         insert acct;
-        // A rejected bill rolls back everything the engine did for it, including
-        // a Loyalty Record it would have created, so the household needs its own.
-        ensureLoyaltyRecord(acct.Id);
 
         Test.startTest();
         String error = saveError(bill(acct.Id, 10000, 100));
         Test.stopTest();
 
-        Assert.isNotNull(error, 'Rejected');
         Assert.isTrue(error.contains('(0)'), 'A first bill has no points to spend: ' + error);
         Assert.areEqual(0, loyaltyFor(acct.Id).Total_Points_Earned__c, 'The rejected bill earns nothing either');
     }
 
     /**
-     * Bills saved together are processed by Transaction_Date__c, not by
+     * Bills saved together are processed by Purchase_Date__c, not by
      * their order in Trigger.new: the 10:00 bill earns 100, so the 15:00
      * bill can redeem them, even though it is listed first.
      */
@@ -793,14 +746,14 @@ private class LoyaltyEngineTest {
         Account acct = household('Morning And Afternoon', 5000);
         insert acct;
 
-        Transaction_Record__c morning = bill(acct.Id, 5000, 0);
-        morning.Transaction_Date__c = Datetime.newInstance(Date.today(), Time.newInstance(10, 0, 0, 0));
+        Order morning = bill(acct.Id, 5000, 0);
+        morning.Purchase_Date__c = Datetime.newInstance(Date.today(), Time.newInstance(10, 0, 0, 0));
 
-        Transaction_Record__c afternoon = bill(acct.Id, 1000, 100);
-        afternoon.Transaction_Date__c = Datetime.newInstance(Date.today(), Time.newInstance(15, 0, 0, 0));
+        Order afternoon = bill(acct.Id, 1000, 100);
+        afternoon.Purchase_Date__c = Datetime.newInstance(Date.today(), Time.newInstance(15, 0, 0, 0));
 
         Test.startTest();
-        insert new List<Transaction_Record__c>{ afternoon, morning };
+        insert as system new List<Order>{ afternoon, morning };
         Test.stopTest();
 
         Loyalty_Record__c loyalty = loyaltyFor(acct.Id);
@@ -811,7 +764,8 @@ private class LoyaltyEngineTest {
         Loyalty_Transaction__c morningLot = [
             SELECT Remaining_Points__c, Status__c
             FROM Loyalty_Transaction__c
-            WHERE Transaction_Record__c = :morning.Id AND Transaction_Type__c = 'Earn'
+            WHERE Order__c = :morning.Id AND Transaction_Type__c = 'Earn'
+            WITH SYSTEM_MODE
         ];
         Assert.areEqual(0, morningLot.Remaining_Points__c, 'The morning lot was saved already spent');
         Assert.areEqual('Redeemed', morningLot.Status__c, 'And marked Redeemed');
@@ -855,7 +809,7 @@ private class LoyaltyEngineTest {
 
         Loyalty_Transaction__c lot = [
             SELECT Transaction_Type__c, Status__c, Source__c, Reason__c, Points_Earned__c, Remaining_Points__c,
-                   Credit_Date__c, Expiry_Date__c, Transaction_Record__c
+                   Credit_Date__c, Expiry_Date__c, Order__c
             FROM Loyalty_Transaction__c
             WHERE Loyalty_Record__r.Account__c = :first.Id
             WITH SYSTEM_MODE
@@ -867,7 +821,7 @@ private class LoyaltyEngineTest {
         Assert.areEqual(500, lot.Remaining_Points__c, 'All 500 unspent');
         Assert.areEqual(Date.today(), lot.Credit_Date__c, 'Credited today');
         Assert.areEqual(expiry, lot.Expiry_Date__c, 'Expires on the chosen date');
-        Assert.isNull(lot.Transaction_Record__c, 'Not tied to a bill');
+        Assert.isNull(lot.Order__c, 'Not tied to a bill');
 
         Loyalty_Record__c loyalty = loyaltyFor(first.Id);
         Assert.areEqual(500, loyalty.Points_Balance__c, 'Balance up by 500');
@@ -917,7 +871,7 @@ private class LoyaltyEngineTest {
         Assert.isTrue(allot(new List<Id>{ acct.Id }, 'Fixed Points', 300, null, Date.today().addDays(30), 'Welcome bonus').isSuccess, 'Given');
 
         Test.startTest();
-        insert bill(acct.Id, 1000, 200);
+        insert as system bill(acct.Id, 1000, 200);
         Test.stopTest();
 
         Loyalty_Transaction__c lot = [
@@ -958,7 +912,7 @@ private class LoyaltyEngineTest {
         insert acct;
 
         Test.startTest();
-        insert bill(acct.Id, 5000, 0);
+        insert as system bill(acct.Id, 5000, 0);
         Test.stopTest();
 
         Loyalty_Transaction__c earned = ledgerRow(acct.Id, 'Earn');
@@ -979,21 +933,18 @@ private class LoyaltyEngineTest {
     static void testDuplicateLoyaltyRecordsAreRejected() {
         Account acct = household('Double Enrolled', 5000);
         insert acct;
-        // Make sure the household has its first Loyalty Record (the Account
-        // flow may not exist in this org), then add a second.
-        ensureLoyaltyRecord(acct.Id);
-        Loyalty_Record__c second = new Loyalty_Record__c(
+        // The Account flow already created one Loyalty Record; add a second.
+        insert new Loyalty_Record__c(
             Account__c = acct.Id,
             Points_Balance__c = 250,
             Total_Points_Earned__c = 250,
             Total_Points_Redeemed__c = 0
         );
-        insert as system second;
 
         String message;
         Test.startTest();
         try {
-            insert bill(acct.Id, 3200, 0);
+            insert as system bill(acct.Id, 3200, 0);
             Assert.fail('A household with two loyalty records should have been rejected');
         } catch (DmlException e) {
             message = e.getDmlMessage(0);

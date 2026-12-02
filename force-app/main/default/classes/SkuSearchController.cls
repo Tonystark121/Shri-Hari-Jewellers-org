@@ -1,9 +1,11 @@
 /**
  * @description
  * Server side of the skuSearcher LWC (SKU Searcher on the Convert Lead
- * screen): lists active Products, or those whose name or Product Code (SKU)
- * contains the search term, and reloads the products already picked when the
- * screen is shown again.
+ * screen): lists active Products that came from Shopify (they carry a
+ * Shopify Product Id and a Standard Price Book entry, which an Order Product
+ * needs), or those of them whose name or Product Code (SKU) contains the
+ * search term, and reloads the products already picked when the screen is
+ * shown again.
  *
  * The Product catalogue is read in system mode: staff converting a Lead pick
  * from the full catalogue even when their profile has no Product access,
@@ -25,7 +27,7 @@ public with sharing class SkuSearchController {
             return [
                 SELECT Id, Name, ProductCode, Family, Description, Available_Quantity__c
                 FROM Product2
-                WHERE IsActive = true
+                WHERE IsActive = true AND Shopify_Product_Id__c != null
                 WITH SYSTEM_MODE
                 ORDER BY Name
                 LIMIT :MAX_RESULTS
@@ -35,7 +37,7 @@ public with sharing class SkuSearchController {
         return [
             SELECT Id, Name, ProductCode, Family, Description, Available_Quantity__c
             FROM Product2
-            WHERE IsActive = true
+            WHERE IsActive = true AND Shopify_Product_Id__c != null
               AND (Name LIKE :pattern OR ProductCode LIKE :pattern)
             WITH SYSTEM_MODE
             ORDER BY Name

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Processing_Status__c</fullName>
-    <description>Where this record is in its later processing. New on arrival.</description>
+    <description>Where this record is in its later processing. New on arrival. Skipped: left alone on purpose (not paid, older than what is already applied, or a pre-launch test record).</description>
     <label>Processing Status</label>
     <required>false</required>
     <trackTrending>false</trackTrending>
@@ -19,6 +19,11 @@
                 <fullName>Processed</fullName>
                 <default>false</default>
                 <label>Processed</label>
+            </value>
+            <value>
+                <fullName>Skipped</fullName>
+                <default>false</default>
+                <label>Skipped</label>
             </value>
             <value>
                 <fullName>Failed</fullName>

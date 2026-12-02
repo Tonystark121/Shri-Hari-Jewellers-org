@@ -3,7 +3,7 @@
  *
  * Three objects, three questions:
  *
- *   Transaction_Record__c  - what did the customer purchase?
+ *   Order (the bill)       - what did the customer purchase?
  *   Loyalty_Transaction__c - what happened to the customer's points?
  *                            (the ledger: one row per Earn / Bonus /
  *                            Redeemed event)
@@ -19,8 +19,8 @@
  * Date chosen when it was given. A separate scheduled job marks lots
  * Expired.
  *
- * The ledger and the balance are system-maintained: the user saving the bill
- * (usually the POS integration user) needs no access to them. Queries and DML
+ * The ledger and the balance are system-maintained: the user saving the
+ * order (a store user or the integration user) needs no access to them. Queries and DML
  * therefore run explicitly in system mode (WITH SYSTEM_MODE / AS SYSTEM),
  * because Apex at this API version otherwise enforces the running user's
  * field-level security.
@@ -81,7 +81,8 @@ public with sharing class LoyaltyEngine {
     /**
      * Main loyalty processing method.
      *
-     * Called from TransactionTriggerHandler.afterInsert().
+     * Called from OrderTriggerHandler for Orders that have just become paid
+     * (inserted paid, or updated to paid): each such Order is the bill.
      *
      * For each bill, in chronological order:
      *
@@ -95,12 +96,12 @@ public with sharing class LoyaltyEngine {
      *   6. Update the Loyalty Record.
      *
      * Net Amount (Amount - Voucher Discount - Points Redeemed) is stamped
-     * on every bill before it is saved, by TransactionTriggerHandler.
+     * before the bill is saved, by GiftVoucherRedemption.
      *
      * Points earned by a bill are never available to that same bill, but a
      * later bill in the same batch can spend them.
      */
-    public static void processEarn( List<Transaction_Record__c> newTransactions ) {
+    public static void processEarn( List<Order> newTransactions ) {
 
         if (newTransactions == null || newTransactions.isEmpty()) {
             return;
@@ -114,14 +115,14 @@ public with sharing class LoyaltyEngine {
         // points it earned.
         // ---------------------------------------------------------
 
-        List<Transaction_Record__c> bills = new List<Transaction_Record__c>();
+        List<Order> bills = new List<Order>();
         Set<Id> accountIds = new Set<Id>();
 
-        for (Transaction_Record__c transactionRecord : newTransactions) {
+        for (Order transactionRecord : newTransactions) {
 
-            if (transactionRecord.Account__c != null) {
+            if (transactionRecord.AccountId != null) {
                 bills.add(transactionRecord);
-                accountIds.add(transactionRecord.Account__c);
+                accountIds.add(transactionRecord.AccountId);
             }
         }
 
@@ -188,28 +189,28 @@ public with sharing class LoyaltyEngine {
 
         List<Loyalty_Transaction__c> newEvents = new List<Loyalty_Transaction__c>();
 
-        for (Transaction_Record__c transactionRecord : bills) {
+        for (Order transactionRecord : bills) {
 
-            Account accountRecord = accountsById.get(transactionRecord.Account__c);
+            Account accountRecord = accountsById.get(transactionRecord.AccountId);
 
             if (accountRecord == null) {
                 continue;
             }
 
-            Loyalty_Record__c loyalty = loyaltyByAccount.get(transactionRecord.Account__c);
+            Loyalty_Record__c loyalty = loyaltyByAccount.get(transactionRecord.AccountId);
             List<Loyalty_Transaction__c> lots = lotsByLoyalty.get(loyalty.Id);
 
             Integer currentBalance = whole(loyalty.Points_Balance__c);
 
             // -----------------------------------------------------
-            // Transaction Date
+            // Purchase Date
             //
-            // Transaction_Date__c is DateTime.
+            // Purchase_Date__c is DateTime.
             //
             // .date() converts DateTime -> Date.
             // -----------------------------------------------------
 
-            Date transactionDate = transactionRecord.Transaction_Date__c == null ? Date.today() : transactionRecord.Transaction_Date__c.date();
+            Date transactionDate = transactionRecord.Purchase_Date__c == null ? Date.today() : transactionRecord.Purchase_Date__c.date();
 
 
             // -----------------------------------------------------
@@ -241,7 +242,7 @@ public with sharing class LoyaltyEngine {
                 newEvents.add( redemptionEvent( loyalty, transactionRecord, pointsRedeemed, processedAt ) );
             }
 
-            // Stamped before insert by TransactionTriggerHandler.
+            // Stamped before the save by GiftVoucherRedemption.
             Decimal netAmount = transactionRecord.Net_Amount__c == null ? 0 : transactionRecord.Net_Amount__c;
 
             // -----------------------------------------------------
@@ -453,11 +454,11 @@ public with sharing class LoyaltyEngine {
      * Ledger row for points spent against a bill. Remaining is zero: a
      * redemption is an event, not a lot.
      */
-    private static Loyalty_Transaction__c redemptionEvent( Loyalty_Record__c loyalty, Transaction_Record__c transactionRecord, Integer pointsRedeemed, Datetime processedAt ) {
+    private static Loyalty_Transaction__c redemptionEvent( Loyalty_Record__c loyalty, Order transactionRecord, Integer pointsRedeemed, Datetime processedAt ) {
 
         return new Loyalty_Transaction__c(
             Loyalty_Record__c = loyalty.Id,
-            Transaction_Record__c = transactionRecord.Id,
+            Order__c = transactionRecord.Id,
             Transaction_Type__c = LEDGER_TYPE_REDEEMED,
             Status__c = LEDGER_STATUS_REDEEMED,
             Points_Earned__c = pointsRedeemed,
@@ -474,11 +475,11 @@ public with sharing class LoyaltyEngine {
      * points were earned under and are never rewritten when the tier moves.
      * Expiry_Date__c is the last usable day: credit date + 365 days.
      */
-    private static Loyalty_Transaction__c earningLot( Loyalty_Record__c loyalty, Transaction_Record__c transactionRecord, Date creditDate, Integer pointsEarned, String tier, Decimal earningRate, Decimal netAmount, Datetime processedAt ) {
+    private static Loyalty_Transaction__c earningLot( Loyalty_Record__c loyalty, Order transactionRecord, Date creditDate, Integer pointsEarned, String tier, Decimal earningRate, Decimal netAmount, Datetime processedAt ) {
 
         return new Loyalty_Transaction__c(
             Loyalty_Record__c = loyalty.Id,
-            Transaction_Record__c = transactionRecord.Id,
+            Order__c = transactionRecord.Id,
             Transaction_Type__c = LEDGER_TYPE_EARN,
             Status__c = LEDGER_STATUS_ACTIVE,
             Points_Earned__c = pointsEarned,
@@ -858,16 +859,16 @@ public with sharing class LoyaltyEngine {
     }
 
     /**
-     * Transaction_Date__c ascending, then CreatedDate, then Id - so bills
+     * Purchase_Date__c ascending, then CreatedDate, then Id - so bills
      * are processed in the order they happened, not the order they arrived
      * in Trigger.new.
      */
     @TestVisible
-    private class ChronologicalOrder implements Comparator<Transaction_Record__c> {
+    private class ChronologicalOrder implements Comparator<Order> {
 
-        public Integer compare( Transaction_Record__c a, Transaction_Record__c b ) {
+        public Integer compare( Order a, Order b ) {
 
-            Integer byDate = compareDatetimes( a.Transaction_Date__c, b.Transaction_Date__c );
+            Integer byDate = compareDatetimes( a.Purchase_Date__c, b.Purchase_Date__c );
 
             if (byDate != 0) {
                 return byDate;

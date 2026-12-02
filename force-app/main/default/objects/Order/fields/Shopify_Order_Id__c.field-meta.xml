@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Shopify_Order_Id__c</fullName>
+    <caseSensitive>false</caseSensitive>
+    <description>The Shopify order id. One Shopify order is one Order.</description>
+    <externalId>true</externalId>
+    <label>Shopify Order Id</label>
+    <length>255</length>
+    <required>false</required>
+    <type>Text</type>
+    <unique>true</unique>
+</CustomField>

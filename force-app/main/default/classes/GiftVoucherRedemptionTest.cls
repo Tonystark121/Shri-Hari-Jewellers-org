@@ -1,7 +1,7 @@
 /**
- * Tests for redemptions reported by POS on Transaction Records: the gift
- * voucher and points on the bill are recorded as reported, and a bill that
- * cannot be recorded is rejected with the reason.
+ * Tests for redemptions reported by the till on Orders (the bill is a paid
+ * Order): the gift voucher and points on the bill are recorded as reported,
+ * and a bill that cannot be recorded is rejected with the reason.
  *
  * Vouchers and bills are written and read in system mode, so the tests do not
  * depend on the running user's field access.
@@ -63,19 +63,22 @@ private class GiftVoucherRedemptionTest {
         ];
     }
 
-    private static Transaction_Record__c plainBill(Decimal amount) {
+    private static Order plainBill(Decimal amount) {
         billCounter++;
-        return new Transaction_Record__c(
-            Account__c = customerId(),
-            Amount__c = amount,
+        return new Order(
+            AccountId = customerId(),
+            Bill_Amount__c = amount,
             Bill_Number__c = 'GVR-' + String.valueOf(billCounter).leftPad(6, '0'),
-            Transaction_Date__c = Datetime.now()
+            Purchase_Date__c = Datetime.now(),
+            EffectiveDate = Date.today(),
+            Status = 'Draft',
+            Payment_Status__c = 'paid'
         );
     }
 
     /** A bill on which POS reports a Fixed Price voucher of Rs. 500 face value. */
-    private static Transaction_Record__c voucherBill(String code, Decimal amount, Decimal discount) {
-        Transaction_Record__c bill = plainBill(amount);
+    private static Order voucherBill(String code, Decimal amount, Decimal discount) {
+        Order bill = plainBill(amount);
         bill.Voucher_Code__c = code;
         bill.Voucher_Offer_Type__c = 'Fixed Price';
         bill.Voucher_Face_Value__c = 500;
@@ -84,23 +87,23 @@ private class GiftVoucherRedemptionTest {
         return bill;
     }
 
-    private static Transaction_Record__c saved(Id billId) {
+    private static Order saved(Id billId) {
         return [
             SELECT Gift_Voucher__c, Voucher_Code__c, Voucher_Offer_Type__c, Voucher_Face_Value__c,
                    Voucher_Discount_Percentage__c, Voucher_Discount__c, Voucher_Redemption_Channel__c,
                    Points_Redeemed__c, Net_Amount__c
-            FROM Transaction_Record__c
+            FROM Order
             WHERE Id = :billId
             WITH SYSTEM_MODE
         ];
     }
 
-    private static String saveError(Transaction_Record__c bill) {
+    private static String saveError(Order bill) {
         Database.SaveResult result = Database.insert(bill, false, AccessLevel.SYSTEM_MODE);
         return result.isSuccess() ? null : result.getErrors()[0].getMessage();
     }
 
-    private static void assertRejected(Transaction_Record__c bill, String expected) {
+    private static void assertRejected(Order bill, String expected) {
         String error = saveError(bill);
         Assert.isNotNull(error, 'Should be rejected: ' + expected);
         Assert.isTrue(error.startsWith(GiftVoucherRedemption.REJECTED), 'Says the bill was not saved: ' + error);
@@ -113,13 +116,13 @@ private class GiftVoucherRedemptionTest {
 
     @IsTest
     static void theReportedVoucherIsRecordedAndRedeemed() {
-        Transaction_Record__c bill = voucherBill('fix-range', 6000, 500);
+        Order bill = voucherBill('fix-range', 6000, 500);
 
         Test.startTest();
         Assert.isNull(saveError(bill), 'A reported voucher saves');
         Test.stopTest();
 
-        Transaction_Record__c record = saved(bill.Id);
+        Order record = saved(bill.Id);
         Gift_Voucher__c voucher = voucherWithCode('FIX-RANGE');
         Assert.areEqual(voucher.Id, record.Gift_Voucher__c, 'The bill links to the voucher');
         Assert.areEqual('Fixed Price', record.Voucher_Offer_Type__c, 'Offer type kept');
@@ -135,7 +138,7 @@ private class GiftVoucherRedemptionTest {
     /** POS applied the offer: its discount is kept even outside the voucher's range in Salesforce. */
     @IsTest
     static void theDiscountReportedByPosIsKept() {
-        Transaction_Record__c bill = voucherBill('FIX-RANGE', 4000, 300);
+        Order bill = voucherBill('FIX-RANGE', 4000, 300);
 
         Assert.isNull(saveError(bill), 'Saves; Salesforce does not re-check the offer');
         Assert.areEqual(300, saved(bill.Id).Voucher_Discount__c, 'The reported discount');
@@ -144,12 +147,12 @@ private class GiftVoucherRedemptionTest {
 
     @IsTest
     static void aPercentageVoucherCarriesItsPercentage() {
-        Transaction_Record__c withoutPercentage = voucherBill('PCT-TEN', 8000, 800);
+        Order withoutPercentage = voucherBill('PCT-TEN', 8000, 800);
         withoutPercentage.Voucher_Offer_Type__c = 'Percentage';
         withoutPercentage.Voucher_Face_Value__c = null;
         assertRejected(withoutPercentage, 'Voucher Discount Percentage');
 
-        Transaction_Record__c complete = voucherBill('PCT-TEN', 8000, 800);
+        Order complete = voucherBill('PCT-TEN', 8000, 800);
         complete.Voucher_Offer_Type__c = 'Percentage';
         complete.Voucher_Face_Value__c = null;
         complete.Voucher_Discount_Percentage__c = 10;
@@ -189,7 +192,7 @@ private class GiftVoucherRedemptionTest {
             Credit_Date__c = Date.today().addDays(-10),
             Expiry_Date__c = Date.today().addDays(355)
         );
-        Transaction_Record__c bill = voucherBill('FIX-RANGE', 6000, 500);
+        Order bill = voucherBill('FIX-RANGE', 6000, 500);
         bill.Points_Redeemed__c = 200;
 
         Test.startTest();
@@ -202,14 +205,14 @@ private class GiftVoucherRedemptionTest {
     @IsTest
     static void aBillWithoutAVoucherClearsStrayVoucherDetails() {
         Id voucherId = voucherWithCode('FIX-RANGE').Id;
-        Transaction_Record__c bill = plainBill(6000);
+        Order bill = plainBill(6000);
         bill.Gift_Voucher__c = voucherId;
         bill.Voucher_Offer_Type__c = 'Fixed Price';
         bill.Voucher_Face_Value__c = 500;
 
         Assert.isNull(saveError(bill), 'Saves as a plain bill');
 
-        Transaction_Record__c record = saved(bill.Id);
+        Order record = saved(bill.Id);
         Assert.isNull(record.Gift_Voucher__c, 'Only the system links a voucher');
         Assert.isNull(record.Voucher_Offer_Type__c, 'No code, no voucher details');
         Assert.areEqual(0, record.Voucher_Discount__c, 'No discount');
@@ -238,7 +241,7 @@ private class GiftVoucherRedemptionTest {
 
     @IsTest
     static void theSameVoucherTwiceInOneSaveIsRejected() {
-        List<Database.SaveResult> results = Database.insert(new List<Transaction_Record__c>{
+        List<Database.SaveResult> results = Database.insert(new List<Order>{
             voucherBill('FIX-RANGE', 6000, 500),
             voucherBill('FIX-RANGE', 7000, 500)
         }, false, AccessLevel.SYSTEM_MODE);
@@ -250,22 +253,22 @@ private class GiftVoucherRedemptionTest {
 
     @IsTest
     static void incompleteOrImpossibleVoucherDetailsAreRejected() {
-        Transaction_Record__c noOfferType = voucherBill('FIX-RANGE', 6000, 500);
+        Order noOfferType = voucherBill('FIX-RANGE', 6000, 500);
         noOfferType.Voucher_Offer_Type__c = null;
         assertRejected(noOfferType, 'Voucher Offer Type');
 
-        Transaction_Record__c noFaceValue = voucherBill('FIX-RANGE', 6000, 500);
+        Order noFaceValue = voucherBill('FIX-RANGE', 6000, 500);
         noFaceValue.Voucher_Face_Value__c = null;
         assertRejected(noFaceValue, 'Voucher Face Value');
 
         assertRejected(voucherBill('FIX-RANGE', 6000, null), 'enter the Voucher Discount');
         assertRejected(voucherBill('FIX-RANGE', 400, 500), 'is more than the bill Amount');
 
-        Transaction_Record__c noChannel = voucherBill('FIX-RANGE', 6000, 500);
+        Order noChannel = voucherBill('FIX-RANGE', 6000, 500);
         noChannel.Voucher_Redemption_Channel__c = null;
         assertRejected(noChannel, 'Voucher Redemption Channel');
 
-        Transaction_Record__c discountWithoutCode = plainBill(6000);
+        Order discountWithoutCode = plainBill(6000);
         discountWithoutCode.Voucher_Discount__c = 500;
         assertRejected(discountWithoutCode, 'without a Voucher Code');
     }

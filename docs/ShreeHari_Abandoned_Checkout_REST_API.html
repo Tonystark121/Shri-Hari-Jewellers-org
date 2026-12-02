@@ -291,7 +291,7 @@
     <h2><span class="num">01</span>Overview</h2>
     <hr class="sect-rule">
     <div class="note">
-      <p><span class="lbl">Integration pattern:</span> send one event per request, as one JSON object, without changing its keys. Both event types go to the same URL. Salesforce creates a Lead for a new person or an enquiry Case for an existing customer, and tells you which in the response.</p>
+      <p><span class="lbl">Integration pattern:</span> send one event per request, as one JSON object, without changing its keys. Both event types go to the same URL. Salesforce creates a Lead for a new person or an enquiry Case for an existing customer, and tells you which in the response. A JSON array of up to 25 events is also accepted: each is handled on its own and the answer is 200 with one result per event, in the order sent &mdash; the same bodies a single event gets, or the standard error envelope for the events that failed.</p>
     </div>
     <div class="flow">
       <div class="box"><em>Source</em>Magic Checkout<br>webhook</div>
@@ -340,7 +340,7 @@ grant_type=client_credentials
       <thead><tr><th>Convention</th><th>Detail</th></tr></thead>
       <tbody>
         <tr><td class="fld">Content-Type</td><td class="api">application/json</td></tr>
-        <tr><td class="fld">Payload shape</td><td>One event per request, with <code>event</code> and <code>data</code> at the top level. The legacy <code>"event": "abandoned_checkout"</code> format is rejected</td></tr>
+        <tr><td class="fld">Payload shape</td><td>One event per request, with <code>event</code> and <code>data</code> at the top level, or a JSON array of up to 25 such events (answered 200 with one result per event; more than 25 returns 400 <code>PAYLOAD_TOO_LARGE</code>). The legacy <code>"event": "abandoned_checkout"</code> format is rejected</td></tr>
         <tr><td class="fld">Accepted events</td><td><code>checkout.abandoned</code> and <code>cart.abandoned</code> only. Do not forward other events, such as <code>cart.session_abandoned</code>; they return 400</td></tr>
         <tr><td class="fld">Key names</td><td>Exactly as in the event, and case-sensitive</td></tr>
         <tr><td class="fld">Other keys</td><td>Accepted and ignored. They are not stored, so new Razorpay fields will not break the call</td></tr>

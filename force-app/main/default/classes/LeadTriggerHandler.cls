@@ -1,4 +1,4 @@
-public without sharing class LeadTriggerHandler {
+public class LeadTriggerHandler {
 
     @TestVisible
     private static final String BUSINESS_TYPE_B2C = 'B2C';
@@ -10,6 +10,11 @@ public without sharing class LeadTriggerHandler {
 
     private static final String B2C_SUFFIX = ' - B2C';
     private static final String B2B_SUFFIX = ' - B2B';
+
+    // Own copies of the family-name constants (no dependency on LeadConversionTransactionService).
+    private static final Integer ACCOUNT_NAME_MAX_LENGTH = 255;
+    private static final String FAMILY_SUFFIX = ' Family';
+    private static final String MEMBER_SEPARATOR = ' & ';
 
     @TestVisible
     private static final String COMPANY_LOCKED =
@@ -56,11 +61,11 @@ public without sharing class LeadTriggerHandler {
                 toStamp.add(new Lead(Id = leadRecord.Id, Company = b2bCompany(leadRecord)));
             }
         }
-    
+
         if (toStamp.isEmpty()) {
             return;
         }
-    
+
         stampingCompany = true;
         try {
             update as system toStamp;
@@ -77,6 +82,8 @@ public without sharing class LeadTriggerHandler {
             // A Lead converts only when it buys, through the Convert button
             // (LeadConversionTransactionService). Standard conversion - the Convert
             // dialog, the Path's Converted step, the API - is refused.
+            // NOTE: this is the ONLY call into LeadConversionTransactionService. The flag
+            // lives in that class, so it cannot be copied here.
             if (leadRecord.IsConverted && !oldLead.IsConverted && !LeadConversionTransactionService.isConverting()) {
                 leadRecord.addError(CONVERSION_NOT_ALLOWED);
                 continue;
@@ -90,11 +97,11 @@ public without sharing class LeadTriggerHandler {
             if (phoneChanged(leadRecord, oldLead) || whatsAppChanged(leadRecord, oldLead) || emailChanged(leadRecord, oldLead)) {
                 contactDetailsChanged.add(leadRecord);
             }
-    
+
             if (stampingCompany) {
                 continue;
             }
-    
+
             // B2B Lead checkbox switched on/off after the Lead was created.
             Boolean b2bOn = leadRecord.B2B_Lead__c == true && oldLead.B2B_Lead__c != true;
             Boolean b2bOff = leadRecord.B2B_Lead__c != true && oldLead.B2B_Lead__c == true;
@@ -111,17 +118,17 @@ public without sharing class LeadTriggerHandler {
                 }
                 continue;
             }
-    
+
             // Only system-named Companies are locked and follow the name.
             if (!hasSystemCompany(oldLead)) {
                 continue;
             }
-    
+
             if (leadRecord.Company != oldLead.Company) {
                 leadRecord.Company.addError(COMPANY_LOCKED);
                 continue;
             }
-    
+
             Boolean nameChanged = leadRecord.FirstName != oldLead.FirstName || leadRecord.LastName != oldLead.LastName;
             if (nameChanged && oldLead.Company == b2cCompany(oldLead)) {
                 leadRecord.Company = b2cCompany(leadRecord);
@@ -133,7 +140,7 @@ public without sharing class LeadTriggerHandler {
                 leadRecord.Company = legacyB2cCompany(leadRecord);
             }
         }
-    
+
         blockTakenContactDetails(contactDetailsChanged, oldLeads);
     }
 
@@ -612,19 +619,19 @@ public without sharing class LeadTriggerHandler {
         return String.isBlank(company)
             || Pattern.matches('(?i).* - B2[CB](-[0-9]+)?|.* (B2C|B2B|Family) [(][0-9]+[)]', company.trim());
     }
-    
+
     /** True when the Lead's Company is maintained by the system (B2C always, B2B only when system-named). */
     private static Boolean hasSystemCompany(Lead leadRecord) {
         return leadRecord.Business_Type__c == BUSINESS_TYPE_B2C
             || (leadRecord.Business_Type__c == BUSINESS_TYPE_B2B && isSystemCompany(leadRecord.Company));
     }
-    
+
     /** "<First Name> <Last Name> - B2B": the placeholder until the Lead Number exists. */
     @TestVisible
     private static String b2bStem(Lead leadRecord) {
         return personName(leadRecord) + B2B_SUFFIX;
     }
-    
+
     /** "<First Name> <Last Name> B2B (<Lead Number>)", e.g. Asha Mehta B2B (000123). */
     public static String b2bCompany(Lead leadRecord) {
         return personName(leadRecord) + ' B2B (' + leadRecord.Lead_Number__c + ')';
@@ -1015,8 +1022,8 @@ public without sharing class LeadTriggerHandler {
             : details;
 
         Account accountRecord = new Account(
-            Name = !isBusiness ? LeadConversionTransactionService.familyAccountName(named.FirstName, named.LastName)
-            		: (isSystemCompany(details.Company) ? personName(named) + ' B2B' : details.Company.trim()),
+            Name = !isBusiness ? familyAccountName(named.FirstName, named.LastName)
+                    : (isSystemCompany(details.Company) ? personName(named) + ' B2B' : details.Company.trim()),
             Business_Type__c = isBusiness ? BUSINESS_TYPE_B2B : BUSINESS_TYPE_B2C,
             OwnerId = UserInfo.getUserId(),
             Phone = firstNotBlank(details.Phone, firstNotBlank(person.Phone, person.MobilePhone)),
@@ -1067,6 +1074,74 @@ public without sharing class LeadTriggerHandler {
             messages.add(error.getMessage());
         }
         return String.join(messages, ' ');
+    }
+
+    // =====================================================================
+    // Family Account names (own copy, so this class does not call
+    // LeadConversionTransactionService for them)
+    // =====================================================================
+
+    /** "<Surname> Family" with an optional "(<members>)" list, any case. */
+    private static final Pattern FAMILY_NAME = Pattern.compile('(?i)(.+?) Family(?: \\((.*)\\))?');
+
+    /** "Sharma Family (Anup)": a new B2C customer's Account; "Ali Family" without a first name. */
+    private static String familyAccountName(String firstName, String lastName) {
+        return familyAccountNameWith(null, firstName, lastName);
+    }
+
+    /**
+     * The family Account's name with one more member. Null - keep the name as
+     * it is - when it is not a family name, already lists the person, or
+     * would go over the 255-character limit.
+     */
+    private static String familyAccountNameWith(String accountName, String firstName, String lastName) {
+        String surname;
+        List<String> members = new List<String>();
+        if (accountName != null) {
+            Matcher family = FAMILY_NAME.matcher(accountName.normalizeSpace());
+            if (!family.matches()) {
+                return null;
+            }
+            String listed = family.group(2);
+            if (listed != null && !listed.isNumeric()) {
+                surname = family.group(1);
+                members.addAll(listed.split(', '));
+            } else {
+                for (String older : family.group(1).split(MEMBER_SEPARATOR)) {
+                    surname = addFamilyMember(surname, members, null, older);
+                }
+            }
+        }
+        surname = addFamilyMember(surname, members, firstName, lastName);
+        String name = surname + FAMILY_SUFFIX + (members.isEmpty() ? '' : ' (' + String.join(members, ', ') + ')');
+        return name == accountName || name.length() > ACCOUNT_NAME_MAX_LENGTH ? null : name;
+    }
+
+    /**
+     * Adds a person to a family's members and returns the family's surname -
+     * the first person's. Without a First Name, a Last Name of several words
+     * ("Anup Sharma") is split: its last word is the surname.
+     */
+    private static String addFamilyMember(String surname, List<String> members, String firstName, String lastName) {
+        String first = firstName == null ? '' : firstName.normalizeSpace();
+        String last = lastName == null ? '' : lastName.normalizeSpace();
+        if (String.isBlank(first) && last.contains(' ')) {
+            first = last.substringBeforeLast(' ');
+            last = last.substringAfterLast(' ');
+        }
+        if (surname == null) {
+            surname = last;
+        }
+        String member = last.equalsIgnoreCase(surname) ? first : (first + ' ' + last).trim();
+        for (String listed : members) {
+            if (listed.equalsIgnoreCase(member)) {
+                return surname;
+            }
+        }
+        if (String.isNotBlank(member)) {
+            members.add(member);
+        }
+        return surname;
     }
 
     // =====================================================================

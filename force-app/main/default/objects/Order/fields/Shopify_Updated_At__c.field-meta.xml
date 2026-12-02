@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Shopify_Updated_At__c</fullName>
+    <description>Shopify updated_at of the newest payload applied, so an older payload arriving late is ignored.</description>
+    <label>Shopify Updated At</label>
+    <required>false</required>
+    <type>DateTime</type>
+</CustomField>

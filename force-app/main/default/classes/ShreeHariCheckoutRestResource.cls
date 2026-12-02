@@ -14,6 +14,9 @@ global with sharing class ShreeHariCheckoutRestResource {
     private static final String DEFAULT_DESCRIPTION = 'Abandon Checkout Lead';
     @TestVisible
     private static final String DUPLICATE_LEAD = 'A duplicate Lead already exists';
+    /** The most events accepted in one request (array body), set by governor limits. */
+    @TestVisible
+    private static final Integer MAX_RECORDS = 100;
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
         '^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$'
     );
@@ -23,9 +26,13 @@ global with sharing class ShreeHariCheckoutRestResource {
     // =====================================================================
 
     /**
-     * Handles one abandoned checkout or abandoned cart. Responds 201 with what was created, 200
-     * when an open Lead already exists, or an error body; nothing is thrown
-     * out of this method.
+     * Handles abandoned checkouts and abandoned carts. One event (a JSON
+     * object) is answered exactly as before: 201 with what was created, 200
+     * when an open Lead already exists, or an error body. A JSON array of
+     * events (at most MAX_RECORDS) is processed one by one, each
+     * independently, and answered 200 with one result per event in the same
+     * order - the same bodies an event gets on its own, failures included.
+     * Nothing is thrown out of this method.
      */
     @HttpPost
     global static void receiveCheckout() {
@@ -42,25 +49,16 @@ global with sharing class ShreeHariCheckoutRestResource {
                 ? request.requestBody.toString()
                 : null;
 
-            Lead record = buildLead(parse(body));
-            LeadTriggerHandler.Customer customer = existingCustomerOrLead(record);
-
-            CheckoutResponse result;
-            Integer status = 201;
-            if (customer != null) {
-                result = insertEnquiry(record, customer);
-            } else if (duplicateLead != null) {
-                // Answered 200, not an error: the sender retries every non-2xx
-                // response, and a retry would find the same open Lead again.
-                result = buildDuplicateResponse(duplicateLead);
-                status = 200;
+            Object parsed = parseJson(body);
+            if (parsed instanceof List<Object>) {
+                receiveBatch((List<Object>) parsed, response);
+            } else if (parsed instanceof Map<String, Object>) {
+                receiveOne((Map<String, Object>) parsed, response);
             } else {
-                insertLead(record);
-                result = buildLeadResponse(record.Id);
+                throw ShreeHariLeadRestResource.badRequest(
+                    'INVALID_JSON', null, 'Request body must be a JSON object (one event) or a JSON array of events.'
+                );
             }
-
-            response.statusCode = status;
-            response.responseBody = Blob.valueOf(JSON.serialize(result, true));
 
         } catch (ShreeHariLeadRestResource.ApiException e) {
             ShreeHariLeadRestResource.writeError(response, e.errorCode, e.httpStatus, e.jsonField, e.getMessage());
@@ -76,32 +74,140 @@ global with sharing class ShreeHariCheckoutRestResource {
         }
     }
 
+    /** One event, exactly as the endpoint has always answered it. */
+    private static void receiveOne(Map<String, Object> payload, RestResponse response) {
+        Lead record = buildLead(parse(payload));
+        LeadTriggerHandler.Customer customer = existingCustomerOrLead(record);
+
+        CheckoutResponse result;
+        Integer status = 201;
+        if (customer != null) {
+            result = insertEnquiry(record, customer);
+        } else if (duplicateLead != null) {
+            // Answered 200, not an error: the sender retries every non-2xx
+            // response, and a retry would find the same open Lead again.
+            result = buildDuplicateResponse(duplicateLead);
+            status = 200;
+        } else {
+            insertLead(record);
+            result = buildLeadResponse(record.Id);
+        }
+
+        response.statusCode = status;
+        response.responseBody = Blob.valueOf(JSON.serialize(result, true));
+    }
+
+    /**
+     * An array of events. Each is handled on its own - one bad event does not
+     * stop the others - with the customer and open-Lead matching done once
+     * for the whole batch and the new Leads saved in one insert (the Lead
+     * trigger refuses the second of two events for the same person in the
+     * batch, as it does in any bulk save). The response is one result per
+     * event, in the order sent: the same success bodies as a single event,
+     * or the standard error envelope for the events that failed.
+     */
+    private static void receiveBatch(List<Object> events, RestResponse response) {
+        if (events.size() > MAX_RECORDS) {
+            throw ShreeHariLeadRestResource.badRequest(
+                'PAYLOAD_TOO_LARGE', null,
+                'Send at most ' + MAX_RECORDS + ' events per request; ' + events.size() + ' were sent.'
+            );
+        }
+
+        // 1. Each event's Lead, or its error.
+        List<Object> results = new List<Object>();
+        List<Lead> records = new List<Lead>();
+        for (Object item : events) {
+            try {
+                if (!(item instanceof Map<String, Object>)) {
+                    throw ShreeHariLeadRestResource.badRequest(
+                        'INVALID_JSON', null,
+                        'Each element of the array must be a JSON object: one checkout.abandoned or cart.abandoned event.'
+                    );
+                }
+                records.add(buildLead(parse((Map<String, Object>) item)));
+                results.add(null);
+            } catch (ShreeHariLeadRestResource.ApiException e) {
+                records.add(null);
+                results.add(itemError(e.errorCode, e.httpStatus, e.jsonField, e.getMessage()));
+                logItemFailure(e);
+            }
+        }
+
+        // 2. Customers and open Leads, found once for the whole batch.
+        Set<String> phones = new Set<String>();
+        Set<String> emails = new Set<String>();
+        for (Lead record : records) {
+            if (record == null) {
+                continue;
+            }
+            phones.addAll(LeadTriggerHandler.phonesOf(record));
+            if (String.isNotBlank(record.Email)) {
+                emails.add(record.Email);
+            }
+        }
+        Map<String, LeadTriggerHandler.Customer> customers = LeadTriggerHandler.findCustomers(phones, emails);
+        Map<String, Lead> openLeads = LeadTriggerHandler.findOpenLeads(phones, emails);
+
+        // 3. Enquiries and duplicates one by one, new Leads collected.
+        List<Integer> toInsert = new List<Integer>();
+        for (Integer i = 0; i < records.size(); i++) {
+            Lead record = records[i];
+            if (record == null) {
+                continue;
+            }
+            try {
+                LeadTriggerHandler.Customer customer = existingCustomerOrLead(record, customers, openLeads);
+                if (customer != null) {
+                    // A copy: the maps are shared by every event in the batch.
+                    results[i] = insertEnquiry(record, copyOf(customer));
+                } else if (duplicateLead != null) {
+                    results[i] = buildDuplicateResponse(duplicateLead);
+                } else {
+                    toInsert.add(i);
+                }
+            } catch (ShreeHariLeadRestResource.ApiException e) {
+                results[i] = itemError(e.errorCode, e.httpStatus, e.jsonField, e.getMessage());
+                logItemFailure(e);
+            } catch (Exception e) {
+                results[i] = itemError('DML_EXCEPTION', 500, null, e.getMessage());
+                logItemFailure(e);
+            }
+        }
+
+        insertLeads(toInsert, records, results);
+
+        response.statusCode = 200;
+        response.responseBody = Blob.valueOf(JSON.serialize(results, true));
+    }
+
     // =====================================================================
     // 2. Parsing
     // =====================================================================
 
     /**
-     * The "data" object of a checkout.abandoned or cart.abandoned event.
+     * The request body as JSON: one event (an object) or a list of them.
      *
-     * @throws ApiException INVALID_JSON when the body is empty or not a JSON
-     *         object, UNSUPPORTED_EVENT for any other event type,
-     *         MISSING_REQUIRED_FIELD when data.user is not sent
+     * @throws ApiException INVALID_JSON when the body is empty or not JSON
      */
-    private static Map<String, Object> parse(String body) {
+    private static Object parseJson(String body) {
         if (String.isBlank(body)) {
             throw ShreeHariLeadRestResource.badRequest('INVALID_JSON', null, 'Request body is empty. Send the checkout.abandoned or cart.abandoned event as JSON.');
         }
-        Object parsed;
         try {
-            parsed = JSON.deserializeUntyped(body);
+            return JSON.deserializeUntyped(body);
         } catch (Exception e) {
             throw ShreeHariLeadRestResource.badRequest('INVALID_JSON', null, 'Request body could not be parsed as JSON: ' + e.getMessage());
         }
-        if (!(parsed instanceof Map<String, Object>)) {
-            throw ShreeHariLeadRestResource.badRequest('INVALID_JSON', null, 'Request body must be a JSON object.');
-        }
-        Map<String, Object> payload = (Map<String, Object>) parsed;
+    }
 
+    /**
+     * The "data" object of a checkout.abandoned or cart.abandoned event.
+     *
+     * @throws ApiException UNSUPPORTED_EVENT for any other event type,
+     *         MISSING_REQUIRED_FIELD when data.user is not sent
+     */
+    private static Map<String, Object> parse(Map<String, Object> payload) {
         String eventType = text(objectAt(payload, 'event').get('type'));
         if (!EVENT_TYPES.contains(eventType)) {
             throw ShreeHariLeadRestResource.badRequest(
@@ -259,12 +365,24 @@ global with sharing class ShreeHariCheckoutRestResource {
     private static Lead duplicateLead;
 
     private static LeadTriggerHandler.Customer existingCustomerOrLead(Lead record) {
-        duplicateLead = null;
         Set<String> phones = new Set<String>(LeadTriggerHandler.phonesOf(record));
         Set<String> emails = String.isBlank(record.Email) ? new Set<String>() : new Set<String>{ record.Email };
+        return existingCustomerOrLead(
+            record,
+            LeadTriggerHandler.findCustomers(phones, emails),
+            LeadTriggerHandler.findOpenLeads(phones, emails)
+        );
+    }
+
+    /** As above, with the customers and open Leads already found (once for a whole batch). */
+    private static LeadTriggerHandler.Customer existingCustomerOrLead(
+        Lead record,
+        Map<String, LeadTriggerHandler.Customer> customers,
+        Map<String, Lead> openLeads
+    ) {
+        duplicateLead = null;
         List<String> keys = LeadTriggerHandler.matchKeysOf(record);
 
-        Map<String, LeadTriggerHandler.Customer> customers = LeadTriggerHandler.findCustomers(phones, emails);
         // The best match among the person's details: an Account with its
         // Contact, then an Account alone (it is given a Contact), then a
         // Contact without an Account (it is given an Account).
@@ -292,7 +410,6 @@ global with sharing class ShreeHariCheckoutRestResource {
             return contactOnly;
         }
 
-        Map<String, Lead> openLeads = LeadTriggerHandler.findOpenLeads(phones, emails);
         for (String key : keys) {
             if (openLeads.containsKey(key)) {
                 duplicateLead = openLeads.get(key);
@@ -300,6 +417,16 @@ global with sharing class ShreeHariCheckoutRestResource {
             }
         }
         return null;
+    }
+
+    /** A copy, so what one event of a batch changes on its customer stays its own. */
+    private static LeadTriggerHandler.Customer copyOf(LeadTriggerHandler.Customer customer) {
+        LeadTriggerHandler.Customer copy = new LeadTriggerHandler.Customer();
+        copy.accountId = customer.accountId;
+        copy.accountName = customer.accountName;
+        copy.ownerId = customer.ownerId;
+        copy.contactId = customer.contactId;
+        return copy;
     }
 
     /** Inserts the Lead, letting the active assignment rule route it. */
@@ -314,6 +441,92 @@ global with sharing class ShreeHariCheckoutRestResource {
         } catch (DmlException e) {
             throw ShreeHariLeadRestResource.translate(e);
         }
+    }
+
+    /**
+     * Inserts a batch's new Leads in one call - one that fails does not stop
+     * the others - and puts each event's result in results: the usual
+     * CREATED body, or the error envelope with the failure translated onto
+     * the documented error codes, as for a single event.
+     */
+    private static void insertLeads(List<Integer> toInsert, List<Lead> records, List<Object> results) {
+        if (toInsert.isEmpty()) {
+            return;
+        }
+        List<Lead> leads = new List<Lead>();
+        for (Integer i : toInsert) {
+            leads.add(records[i]);
+        }
+
+        Database.DMLOptions options = new Database.DMLOptions();
+        options.optAllOrNone = false;
+        if (ShreeHariLeadRestResource.hasActiveLeadAssignmentRule()) {
+            options.assignmentRuleHeader.useDefaultRule = true;
+        }
+        List<Database.SaveResult> saves = Database.insert(leads, options, AccessLevel.SYSTEM_MODE);
+
+        Set<Id> savedIds = new Set<Id>();
+        for (Database.SaveResult save : saves) {
+            if (save.isSuccess()) {
+                savedIds.add(save.getId());
+            }
+        }
+        Map<Id, Lead> saved = savedIds.isEmpty()
+            ? new Map<Id, Lead>()
+            : new Map<Id, Lead>([
+                SELECT Id, Status, Company, OwnerId FROM Lead WHERE Id IN :savedIds WITH SYSTEM_MODE
+            ]);
+
+        for (Integer position = 0; position < saves.size(); position++) {
+            Integer i = toInsert[position];
+            if (saves[position].isSuccess()) {
+                results[i] = buildLeadResponse(saved.get(saves[position].getId()));
+            } else {
+                ShreeHariLeadRestResource.ApiException failure = translate(saves[position].getErrors());
+                results[i] = itemError(failure.errorCode, failure.httpStatus, failure.jsonField, failure.getMessage());
+                logItemFailure(failure);
+            }
+        }
+    }
+
+    /**
+     * Maps a failed save of a batch's Lead onto the documented error codes,
+     * exactly as ShreeHariLeadRestResource.translate does for one Lead.
+     */
+    private static ShreeHariLeadRestResource.ApiException translate(List<Database.Error> errors) {
+        if (!errors.isEmpty()) {
+            if (errors[0].getStatusCode() == StatusCode.DUPLICATES_DETECTED) {
+                return ShreeHariLeadRestResource.error(
+                    'DUPLICATE_DETECTED', 409, null,
+                    'A Salesforce duplicate rule blocked this Lead: ' + errors[0].getMessage()
+                );
+            }
+            if (isAddressFailure(errors[0].getFields())) {
+                return ShreeHariLeadRestResource.badRequest(
+                    'INVALID_ADDRESS', 'state',
+                    'The address was rejected by Salesforce: ' + errors[0].getMessage()
+                );
+            }
+        }
+        List<String> messages = new List<String>();
+        for (Database.Error error : errors) {
+            messages.add(error.getMessage());
+        }
+        return ShreeHariLeadRestResource.error('DML_EXCEPTION', 500, null, String.join(messages, ' '));
+    }
+
+    private static Boolean isAddressFailure(List<String> fieldNames) {
+        if (fieldNames == null) {
+            return false;
+        }
+        for (String name : fieldNames) {
+            String lower = name.toLowerCase();
+            if (lower == 'state' || lower == 'country'
+                || lower == 'statecode' || lower == 'countrycode') {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -416,8 +629,12 @@ global with sharing class ShreeHariCheckoutRestResource {
 
     /** Reads the Lead back, so the response reports the Company and owner it ended up with. */
     private static CheckoutResponse buildLeadResponse(Id leadId) {
-        Lead saved = [SELECT Id, Status, Company, OwnerId FROM Lead WHERE Id = :leadId WITH SYSTEM_MODE LIMIT 1];
+        return buildLeadResponse(
+            [SELECT Id, Status, Company, OwnerId FROM Lead WHERE Id = :leadId WITH SYSTEM_MODE LIMIT 1]
+        );
+    }
 
+    private static CheckoutResponse buildLeadResponse(Lead saved) {
         CheckoutResponse result = new CheckoutResponse();
         result.success = true;
         result.action = 'CREATED';
@@ -429,9 +646,39 @@ global with sharing class ShreeHariCheckoutRestResource {
         return result;
     }
 
+    /**
+     * One failed event of a batch: the standard error envelope (the same
+     * keys writeError renders), as one element of the response array.
+     */
+    private static ItemError itemError(String errorCode, Integer httpStatus, String jsonField, String message) {
+        ItemError failure = new ItemError();
+        failure.success = false;
+        failure.errorCode = errorCode;
+        failure.message = message;
+        failure.field = jsonField;
+        failure.httpStatus = httpStatus == null ? 500 : httpStatus;
+        return failure;
+    }
+
+    /** A batch event's failure goes in the Integration Log like any other. */
+    private static void logItemFailure(Exception failure) {
+        IntegrationLogService.logError(
+            IntegrationLogService.API_ABANDONED_CHECKOUT, 'ShreeHariCheckoutRestResource', 'receiveCheckout', failure
+        );
+    }
+
     // =====================================================================
     // 6. Inner types
     // =====================================================================
+
+    /** The error envelope for one event of a batch. Blank fields are left out. */
+    public class ItemError {
+        public Boolean success;
+        public String errorCode;
+        public String message;
+        public String field;
+        public Integer httpStatus;
+    }
 
     /**
      * Success payload. A new Lead (201, action CREATED) fills leadId, status,
