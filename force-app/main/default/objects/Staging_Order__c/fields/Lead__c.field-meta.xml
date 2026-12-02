@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Lead__c</fullName>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <description>The Lead raised for an order that was started but not paid, when its customer is not in Salesforce yet. Filled when the record is Processed without an Order.</description>
+    <label>Lead</label>
+    <referenceTo>Lead</referenceTo>
+    <relationshipLabel>Staging Orders</relationshipLabel>
+    <relationshipName>Staging_Orders</relationshipName>
+    <required>false</required>
+    <type>Lookup</type>
+</CustomField>

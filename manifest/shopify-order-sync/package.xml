@@ -7,5 +7,14 @@
         <members>ShopifyCustomerSyncBatchTest</members>
         <name>ApexClass</name>
     </types>
+    <types>
+        <members>Staging_Order__c.Lead__c</members>
+        <members>Staging_Order__c.Case__c</members>
+        <name>CustomField</name>
+    </types>
+    <types>
+        <members>Staging_Order__c-Staging Order Layout</members>
+        <name>Layout</name>
+    </types>
     <version>67.0</version>
 </Package>

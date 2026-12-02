@@ -1,0 +1,88 @@
+- generic [active]:
+  - generic [ref=f12e2]:
+    - generic [ref=f12e3]:
+      - link "Skip to Navigation" [ref=f12e4] [cursor=pointer]:
+        - /url: javascript:void(0);
+      - link "Skip to Main Content" [ref=f12e5] [cursor=pointer]:
+        - /url: javascript:void(0);
+      - generic [ref=f12e9]:
+        - generic [ref=f12e13]:
+          - button "Toggle Panel" [ref=f12e17] [cursor=pointer]:
+            - generic [ref=f12e24]: Menu
+          - generic [ref=f12e25]: Sandbox (UAT)
+        - button "Sandbox options, UAT" [ref=f12e46] [cursor=pointer]
+      - generic [ref=f12e52]:
+        - button "Search" [ref=f12e59]: Search...
+        - navigation "Global Header" [ref=f12e64]:
+          - list [ref=f12e66]:
+            - listitem [ref=f12e67]:
+              - group [ref=f12e68]:
+                - button "This item doesn't support favorites" [ref=f12e70] [cursor=pointer]:
+                  - generic [ref=f12e71]:
+                    - tooltip "This item doesn't support favorites"
+                - button [ref=f12e79] [cursor=pointer]:
+                  - generic [ref=f12e80]:
+                    - tooltip "Favorites list"
+            - listitem [ref=f12e87]:
+              - button "Global Actions" [ref=f12e89]
+            - listitem [ref=f12e96]:
+              - button [ref=f12e98] [cursor=pointer]:
+                - generic [ref=f12e99]:
+                  - tooltip "Salesforce Help"
+            - listitem [ref=f12e106]:
+              - generic [ref=f12e107]:
+                - button "Quick Settings" [ref=f12e110] [cursor=pointer]
+                - tooltip "Quick Settings"
+            - listitem [ref=f12e115]:
+              - button [ref=f12e118] [cursor=pointer]:
+                - generic [ref=f12e119]:
+                  - tooltip "Notifications"
+            - listitem [ref=f12e128]:
+              - generic [ref=f12e130]:
+                - button "View profile":
+                  - generic:
+                    - tooltip "View profile"
+    - generic [ref=f12e131]:
+      - generic [ref=f12e134]:
+        - generic [ref=f12e136]:
+          - navigation "App" [ref=f12e137]:
+            - button "App Launcher" [ref=f12e139] [cursor=pointer]
+          - heading "Shreehari" [level=1] [ref=f12e151]
+        - navigation "Global" [ref=f12e155]:
+          - list [ref=f12e156]:
+            - listitem [ref=f12e157]:
+              - link "Leads" [ref=f12e158] [cursor=pointer]:
+                - /url: /lightning/o/Lead/home
+              - button "Leads List" [ref=f12e163] [cursor=pointer]
+            - listitem [ref=f12e171]:
+              - link "Contacts" [ref=f12e172] [cursor=pointer]:
+                - /url: /lightning/o/Contact/home
+              - button "Contacts List" [ref=f12e177] [cursor=pointer]
+            - listitem [ref=f12e185]:
+              - link "Accounts" [ref=f12e186] [cursor=pointer]:
+                - /url: /lightning/o/Account/home
+              - button "Accounts List" [ref=f12e191] [cursor=pointer]
+            - listitem [ref=f12e199]:
+              - link "Products" [ref=f12e200] [cursor=pointer]:
+                - /url: /lightning/o/Product2/home
+              - button "Products List" [ref=f12e205] [cursor=pointer]
+            - listitem [ref=f12e213]:
+              - link "Store Locations" [ref=f12e214] [cursor=pointer]:
+                - /url: /lightning/o/Store_Location__c/home
+              - button "Store Locations List" [ref=f12e219] [cursor=pointer]
+            - listitem [ref=f12e227]:
+              - link "Purchase Records" [ref=f12e228] [cursor=pointer]:
+                - /url: /lightning/o/Transaction_Record__c/home
+              - button "Purchase Records List" [ref=f12e233] [cursor=pointer]
+            - listitem [ref=f12e241]:
+              - link "Cases" [ref=f12e242] [cursor=pointer]:
+                - /url: /lightning/o/Case/home
+              - button "Cases List" [ref=f12e247] [cursor=pointer]
+            - listitem [ref=f12e255]:
+              - button "Show more navigation items" [ref=f12e257] [cursor=pointer]:
+                - generic [aria-hidden] [ref=f12e258]: More
+            - listitem [ref=f12e266]:
+              - button "Edit nav items" [ref=f12e268] [cursor=pointer]
+      - main [ref=f12e275]
+  - generic:
+    - status

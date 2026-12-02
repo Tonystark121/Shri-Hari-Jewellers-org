@@ -7,8 +7,8 @@ How a Shopify order received by Salesforce becomes an Order with its Order Produ
 | Source | Staging Order (`Staging_Order__c`), filled by the order API `POST /shreehari/v1/orders` |
 | Result | Order + Order Product (`OrderItem`). Loyalty points, Last 12 Month Spend, tier and CLV are calculated from Orders. |
 | Processed by | Apex batch `ShopifyOrderSyncBatch` |
-| Last updated | 2026-12-01 |
-| State | Phases 1 to 3 built locally and validated against UAT with 164 automated tests. **Not deployed.** Phases 4 and 5 not built. |
+| Last updated | 2026-12-02 |
+| State | **Phases 1, 2 and 3 deployed to UAT** (phases 1+2: 0Afh2000000FW61CAG; phase 3: 0Afh2000000FbGzCAK, 61 tests; admin field grants 0Afh2000000FWArCAO and 0Afh2000000FbIbCAK). SO-0 to SO-9 skipped by name; ~4,250 real staging orders wait as New. **No job is scheduled yet** - the batches run only when started by hand. Phases 4 and 5 not built. |
 
 Related documents: [Customer](Shopify_Customer_To_Account_Contact.md), [Product](Shopify_Product_To_Product2_PriceBook.md).
 
@@ -89,6 +89,24 @@ Related documents: [Customer](Shopify_Customer_To_Account_Contact.md), [Product]
 | B7 | Against an existing Order, a row without `updated_at` is applied (nothing to compare); the Shopify team is asked to always send it (SH-8). |
 | B8 | The schedule runs at :10, :25, :40 and :55, after the customer (:00) and product (:05) jobs. |
 
+### 2.1c Decisions taken on 2026-12-02 (review of the batch)
+
+| # | Decision | Date |
+|---|---|---|
+| A22 | A paid or partly paid order whose customer is not in Salesforce does not fail: the Account and Contact are created and the Order lands on them - a new customer may buy before ever being sent as a customer record. A partial match is completed the same way: an Account without the person gets a Contact; a Contact without an Account gets one. | 2026-12-02 |
+| A23 | An order with payment status `pending`, `authorized`, `unpaid`, `expired` or `voided` is not ignored: an enquiry Case is raised for an existing customer, a Lead for a new person - exactly as the abandoned checkout API does. `refunded`, `partially_refunded` and cancelled orders stay Skipped (A13). | 2026-12-02 |
+| A24 | A product that is not found still fails the whole order; nothing is saved for it (A14 confirmed). | 2026-12-02 |
+| A25 | A partly paid order (an advance) is created in **Draft** with its products and earns nothing. The fully paid push **Activates** it, and that is when its loyalty is earned. Only a fully paid order is a completed, Activated sale. An Activated Order is never stepped back by a later record - only the refund phase will undo sales. | 2026-12-02 |
+
+### 2.1d Choices made while building A22 and A23 (reported, not yet confirmed)
+
+| # | Choice |
+|---|---|
+| B9 | Customer resolution for an order is one public entry into the customer rules (`ShopifyCustomerSyncBatch.customerForOrder`), so orders and customer records match and create by the same logic, naming and owner. The one difference: an order only adds what is missing - it never renames an Account, never overwrites a Contact, and never touches Email Opt In on an existing Account, because an order says less about the person than a customer record does. A phone and email on two different Accounts still fails the order, with the customer-rule message naming both. |
+| B10 | The follow-up for an unpaid order is raised once per Shopify order: the Lead or Case is stored on the staging row (new Lead and Case lookups on Staging Order), and a later row of the same order is Skipped. It is also skipped when the Order already exists (the sale already happened) or when an open Lead already carries the person's phone or email. The Lead takes the customer's name (no name: the phone names it, as the abandoned checkout does), the billing address, and a description naming the order, its payment status and its product titles. |
+| B11 | An unpaid order with no phone and no email is Failed - no one can be followed up - with the reason on the row. |
+| B12 | Scope back to 10 records per execution: each record can now create a customer or a Lead/Case on top of the Order, its lines and the loyalty trigger work, and even 50 plain new Orders alone would breach the 150-DML limit of one execution. |
+
 ### 2.2 Assumptions
 
 How it will be built unless changed.
@@ -96,8 +114,8 @@ How it will be built unless changed.
 | # | Assumption |
 |---|---|
 | S1 | An order that arrives as `refunded`, `partially_refunded`, or with `cancelled` true, is Skipped: no Order is created and an existing Order is not changed (decision A13). |
-| S2 | The Order is saved as Draft, its lines are added, then it is Activated. Record type is "Order". |
-| S3 | A customer that cannot be found fails the order. The customer is looked up by Shopify customer id on the Contact, then by the order's phone and email with the customer matching rules. |
+| S2 | The Order is saved as Draft, its lines are added, then it is Activated when fully paid; a partly paid order stays in Draft (A25). Record type is "Order". |
+| S3 | The customer is looked up by Shopify customer id on the Contact, then by the order's phone and email with the customer matching rules. One that is not found, or only found in part, is created or completed by the same rules (A22, B9). Only a phone and email on two different Accounts still fails the order. |
 | S4 | A product is looked up by Shopify variant id, then by SKU. |
 | S5 | Unit Price of a line is the line's `final_price` ÷ 100 (the price after line discounts). Quantity is the line's `quantity`. |
 | S6 | Bill Amount and Net Amount are `total_price` ÷ 100. No voucher and no points redeemed are read from a Shopify order. |
@@ -115,13 +133,13 @@ How it will be built unless changed.
 
 | ID | Payload arrives as | Order in Salesforce | Loyalty | Status |
 |---|---|---|---|---|
-| O-01 | `pending`, `unpaid`, `authorized`, `voided`, `expired` | Not created. Staging row Skipped. | – | Agreed |
-| O-02 | `partially_paid`, order not yet in Salesforce | Created and Activated. Payment Status = partially_paid. | Nothing yet | Agreed |
+| O-01 | `pending`, `unpaid`, `authorized`, `voided`, `expired` | No Order. An enquiry Case for an existing customer, a Lead for a new person, once per Shopify order; nothing when an open Lead already carries the phone or email, or the Order already exists. Row Processed with the Lead or Case on it, else Skipped. | – | Agreed (A23) |
+| O-02 | `partially_paid`, order not yet in Salesforce | Created in **Draft** with its products. Payment Status = partially_paid. A later partly paid push updates it; it stays Draft. | Nothing yet | Agreed (A25) |
 | O-03 | `paid`, order not yet in Salesforce | Created and Activated. Payment Status = paid. | Points earned once | Agreed |
-| O-04 | `paid`, order already in Salesforce as partially_paid | Updated. Payment Status = paid. | Points earned once | Agreed |
+| O-04 | `paid`, order already in Salesforce as partially_paid | Updated and **Activated**. Payment Status = paid. | Points earned once | Agreed (A25) |
 | O-05 | Same order again, still `paid` (fulfilment change, edit) | Updated: statuses, addresses, amounts, lines. | Nothing; already earned | Assumed |
 | O-06 | `refunded`, `partially_refunded`, or `cancelled` true | Skipped. Existing Order not changed. | Nothing | Later |
-| O-07 | Customer not found | Failed: the reason names the customer id, phone and email looked for. | – | Assumed |
+| O-07 | Customer not found, or found in part | The Account and Contact are created or completed by the customer rules, and the Order lands on them. Failed only when the phone and email sit on two different Accounts, or the order has neither a name nor contact details. | Points earned as usual | Agreed (A22) |
 | O-08 | A line's product not found | Failed: the reason names the line, its variant id and SKU. | – | Agreed |
 | O-09 | Order has no lines | Failed: an Order cannot be activated without products. | – | Assumed |
 | O-10 | Salesforce refuses a value | Failed with Salesforce's reason. Nothing is left half created. | – | Assumed |
@@ -224,27 +242,35 @@ The Purchase Record logic, moved to Order. Rules, figures and error messages are
 
 **Known behaviour kept on purpose** (same as today): the trigger-time spend recalc sums Bill Amount while the nightly batch sums Net Amount, so a bill with voucher or points shifts the figure slightly overnight. **Small cosmetic change:** a customer with no purchases shows a blank CLV instead of 0.
 
-## 5c. Built in phase 3 (2026-12-02, not deployed)
+## 5c. Built in phase 3 (deployed to UAT 2026-12-02, deploy 0Afh2000000FbGzCAK)
 
 | Type | Name |
 |---|---|
 | Apex class | `ShopifyOrderSyncBatch` (batch and schedulable) |
-| Apex test | `ShopifyOrderSyncBatchTest` (17 tests) |
-| Changed | `ShopifyCustomerSyncBatch`: its phone-matching form and address writer are now public, so orders are matched and addressed by the same rules as customers (no behaviour change) |
+| Apex test | `ShopifyOrderSyncBatchTest` (27 tests) |
+| Changed | `ShopifyCustomerSyncBatch`: its phone-matching form and address writer are public, and a new public `customerForOrder` finds, completes or creates an order's customer by the customer rules (A22, B9). The customer-record path itself is unchanged. |
+| Field | `Staging_Order__c.Lead__c` - the follow-up Lead of an unpaid order (B10) |
+| Field | `Staging_Order__c.Case__c` - the enquiry Case of an unpaid order from an existing customer (B10) |
+| Layout | Staging Order Layout: Lead and Case shown next to Order |
 | Manifest | `manifest/shopify-order-sync/` (phase 3 alone, once phases 1+2 are in UAT) |
+
+At deploy time, the two new staging fields need the same one-off admin field grant the other staging fields got (they carry no field-level security when they arrive by metadata deploy).
 
 **Running it**
 
 - Once, by hand: `ShopifyOrderSyncBatch.run();`
 - Every 15 minutes: `ShopifyOrderSyncBatch.scheduleEvery15Minutes();` (four jobs named "Shopify Order Sync", at :10, :25, :40 and :55).
 
-**Before the first run:** set the pre-launch test rows SO-0 to SO-9 to Skipped (decision A5, their products have no SKU):
+**Before the first run:** set the pre-launch test rows SO-0 to SO-9 to Skipped (decision A5, their products have no SKU). By name only - staging already holds thousands of real orders pushed since 2026-11-30, and they must stay New:
 
 ```apex
-List<Staging_Order__c> old = [SELECT Id FROM Staging_Order__c WHERE Processing_Status__c = 'New'];
+List<String> names = new List<String>{ 'SO-0','SO-1','SO-2','SO-3','SO-4','SO-5','SO-6','SO-7','SO-8','SO-9' };
+List<Staging_Order__c> old = [SELECT Id FROM Staging_Order__c WHERE Name IN :names AND Processing_Status__c = 'New'];
 for (Staging_Order__c row : old) { row.Processing_Status__c = 'Skipped'; row.Processed_At__c = System.now(); }
 update old;
 ```
+
+Done on 2026-12-02, right after the deploy: exactly 10 rows skipped.
 
 ## 6. Build sequence
 
@@ -280,3 +306,7 @@ update old;
 | 2026-12-02 | Phase 2 built: loyalty, voucher, spend and CLV moved from Purchase Record to Order; new Purchase Records refused; CLV recreated as a currency field. Validated with 114 tests. Not deployed. |
 | 2026-12-02 | Phase 3 built: `ShopifyOrderSyncBatch` turns paid and partly paid staging orders into Activated Orders with Order Products (the one place that divides paise by 100); S8 refined to newest-row-decides; choices B1 to B8 recorded. Validated with 164 tests across phases 1 to 3. Not deployed. |
 | 2026-12-02 | Real-time figures completed (user decision): `OrderTrigger` also handles edits, deletes and undeletes of paid orders - Last 12 Month Spend and CLV move in the same transaction, like the old roll-up; CLV removed from the nightly batch, which keeps only the 365-day window ageing. Points stay as earned (S11). |
+| 2026-12-02 | Phases 1 and 2 deployed to UAT (66 components, 119 tests, CLV swapped to a currency field in the same deploy). Purchase Records are now refused in UAT; lead conversion creates Activated Orders that earn loyalty in real time. |
+| 2026-12-02 | Batch review (A22 to A24): a paid order's missing customer is created, a partial match completed (`ShopifyCustomerSyncBatch.customerForOrder`, B9); unpaid orders (`pending`, `authorized`, `unpaid`, `expired`, `voided`) raise an enquiry Case or a Lead once per order, like the abandoned checkout (B10, new Lead and Case lookups on Staging Order); a missing product still fails the order; scope back to 10 (B12). Validated check-only against UAT: 7 components, 60 tests, 0 failures. Not deployed. |
+| 2026-12-02 | A25: a partly paid order is created in Draft with its products and earns nothing; the fully paid push Activates it and earns the points in the same save. An Activated Order is never stepped back by a later record. Not deployed. |
+| 2026-12-02 | **Phase 3 deployed to UAT** (0Afh2000000FbGzCAK, 7 components, 61 tests; admin grant 0Afh2000000FbIbCAK for the two staging lookups). SO-0 to SO-9 set to Skipped **by name** - the doc's earlier skip-everything script was corrected, because staging already held ~4,250 real orders pushed since 2026-11-30, and they stay New. No job scheduled; first run awaits the word. |

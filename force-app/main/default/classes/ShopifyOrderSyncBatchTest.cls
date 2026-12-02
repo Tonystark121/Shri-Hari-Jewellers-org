@@ -124,7 +124,7 @@ private class ShopifyOrderSyncBatchTest {
 
     private static Staging_Order__c result(Id rowId) {
         return [
-            SELECT Processing_Status__c, Processing_Error__c, Order__c, Processed_At__c
+            SELECT Processing_Status__c, Processing_Error__c, Order__c, Lead__c, Case__c, Processed_At__c
             FROM Staging_Order__c WHERE Id = :rowId WITH SYSTEM_MODE
         ];
     }
@@ -222,9 +222,9 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(2310, balance(), '1,15,875 at Silver 2% is 2317.5, taken down to 2310 points');
     }
 
-    /** O-02 and O-04: a partly paid order is created but earns only when it becomes paid. */
+    /** O-02 and O-04, A25: a partly paid order waits in Draft; the paid push activates it and earns the points. */
     @IsTest
-    static void aPartlyPaidOrderEarnsOnlyWhenPaid() {
+    static void aPartlyPaidOrderWaitsInDraftAndEarnsWhenPaid() {
         makeCustomer();
         product('45001', 'OSB-SKU-1', 999);
         Staging_Order__c advance = send(stage('6002', 'partially_paid', 10000000,
@@ -235,7 +235,8 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
         Order saved = orderOf(advance.Id);
         Assert.areEqual('partially_paid', saved.Payment_Status__c);
-        Assert.areEqual('Activated', saved.Status, 'A confirmed sale, waiting for its balance');
+        Assert.areEqual('Draft', saved.Status, 'An advance: the Order exists but is not a completed sale yet');
+        Assert.areEqual(1, itemsOf(saved.Id).size(), 'Its products are already on it');
         Assert.isNull(saved.Loyalty_Processed_At__c, 'No points yet');
         Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE], 'Nothing earned');
 
@@ -249,32 +250,67 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(saved.Id, result(settled.Id).Order__c, 'The same Order, updated');
         Order paid = orderOf(settled.Id);
         Assert.areEqual('paid', paid.Payment_Status__c);
+        Assert.areEqual('Activated', paid.Status, 'Fully paid: now it is a completed sale');
         Assert.isNotNull(paid.Loyalty_Processed_At__c, 'Earned the moment it became paid');
         Assert.areEqual(2000, balance(), '1,00,000 at Silver 2%');
         Assert.areEqual(1, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'No second Order');
+    }
+
+    /** A25: a second partly paid push changes the Draft order's lines and amounts, and it stays Draft - still no points. */
+    @IsTest
+    static void aPartlyPaidOrderTakesChangesInDraft() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Product2 second = product('45002', 'OSB-SKU-2', 999);
+        send(stage('6003', 'partially_paid', 5000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) }, '2026-11-18T05:00:00Z'));
+        process();
+
+        Test.startTest();
+        Staging_Order__c changed = send(stage('6003', 'partially_paid', 8000000, new List<Map<String, Object>>{
+            line('9001', '45001', null, 2, 5000000),
+            line('9002', '45002', null, 1, 3000000)
+        }, '2026-11-18T08:00:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(changed.Id).Processing_Status__c, 'Error: ' + result(changed.Id).Processing_Error__c);
+        Order saved = orderOf(changed.Id);
+        Assert.areEqual('Draft', saved.Status, 'Still an advance');
+        Assert.areEqual(80000.00, saved.Bill_Amount__c, 'Amounts brought up to date');
+        List<OrderItem> lines = itemsOf(saved.Id);
+        Assert.areEqual(2, lines.size(), 'The new line is on it');
+        Assert.areEqual(2, lines[0].Quantity, 'The first line brought up to date');
+        Assert.areEqual(second.Id, lines[1].Product2Id);
+        Assert.isNull(saved.Loyalty_Processed_At__c, 'Still nothing earned');
+        Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE]);
     }
 
     // =====================================================================
     // What is not a sale is Skipped
     // =====================================================================
 
-    /** O-01 and O-06: not (partly) paid, refunded, or cancelled: Skipped, nothing created. */
+    /** O-01 and O-06: refunded, partly refunded or cancelled: Skipped, nothing created (refunds are a later phase). */
     @IsTest
     static void recordsThatAreNotASaleAreSkipped() {
         makeCustomer();
         product('45001', 'OSB-SKU-1', 999);
         List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) };
-        Staging_Order__c pending = send(stage('6010', 'pending', 100000, lines, null));
         Staging_Order__c refunded = send(stage('6011', 'refunded', 100000, lines, null));
+        Staging_Order__c partlyRefunded = send(stage('6013', 'partially_refunded', 100000, lines, null));
         Staging_Order__c cancelled = stage('6012', 'paid', 100000, lines, null);
         cancelled.Cancelled__c = true;
         send(cancelled);
+        // Cancelled before it was paid: not even a follow-up.
+        Staging_Order__c cancelledPending = stage('6014', 'pending', 100000, lines, null);
+        cancelledPending.Cancelled__c = true;
+        send(cancelledPending);
 
         Test.startTest();
         process();
         Test.stopTest();
 
-        for (Staging_Order__c row : new List<Staging_Order__c>{ pending, refunded, cancelled }) {
+        for (Staging_Order__c row : new List<Staging_Order__c>{ refunded, partlyRefunded, cancelled, cancelledPending }) {
             Staging_Order__c done = result(row.Id);
             Assert.areEqual('Skipped', done.Processing_Status__c);
             Assert.isNull(done.Processing_Error__c, 'A skip is not an error');
@@ -282,6 +318,8 @@ private class ShopifyOrderSyncBatchTest {
             Assert.isNull(done.Order__c);
         }
         Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'Nothing created');
+        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'No follow-up either');
+        Assert.areEqual(0, [SELECT COUNT() FROM Case WITH SYSTEM_MODE], 'No enquiry either');
     }
 
     /** S8 refined: of several records of one order in a run, only the newest counts. */
@@ -414,7 +452,7 @@ private class ShopifyOrderSyncBatchTest {
     // The buyer
     // =====================================================================
 
-    /** O-31: no Contact carries the customer id - the phone and email find the customer. */
+    /** O-31: no Contact carries the customer id - the phone and email find the customer, and the Contact is linked. */
     @IsTest
     static void theCustomerIsFoundByPhoneOrEmail() {
         makeCustomer();
@@ -430,7 +468,15 @@ private class ShopifyOrderSyncBatchTest {
 
         Staging_Order__c done = result(row.Id);
         Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
-        Assert.areEqual(customer.Id, orderOf(row.Id).AccountId, 'Matched by phone/email, the customer rules');
+        Order saved = orderOf(row.Id);
+        Assert.areEqual(customer.Id, saved.AccountId, 'Matched by phone/email, the customer rules');
+        Assert.areEqual(person.Id, saved.BillToContactId, 'The same person among the Account\'s Contacts');
+        Assert.areEqual(
+            '7001',
+            [SELECT Shopify_Customer_Id__c FROM Contact WHERE Id = :person.Id WITH SYSTEM_MODE].Shopify_Customer_Id__c,
+            'The Contact now carries the Shopify customer id'
+        );
+        Assert.areEqual(1, [SELECT COUNT() FROM Contact WITH SYSTEM_MODE], 'No second Contact');
     }
 
     /** O-36: the phone and the email on different customers fails the order, naming both. */
@@ -456,38 +502,343 @@ private class ShopifyOrderSyncBatchTest {
 
         Staging_Order__c done = result(row.Id);
         Assert.areEqual('Failed', done.Processing_Status__c);
-        Assert.isTrue(done.Processing_Error__c.contains('belong to different customers'), done.Processing_Error__c);
+        Assert.isTrue(done.Processing_Error__c.contains('More than one Account matches this customer'), done.Processing_Error__c);
         Assert.isTrue(done.Processing_Error__c.contains('Sharma Family (Ananya)'), done.Processing_Error__c);
         Assert.isTrue(done.Processing_Error__c.contains('Verma Family (Arpita)'), done.Processing_Error__c);
         Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'Nothing created');
     }
 
-    /** O-07/O-34: no customer in Salesforce - Failed with everything that was looked for; retried once the customer is loaded. */
+    /** B9/O-34: no customer anywhere in Salesforce - the Account and Contact are created and the Order lands on them. */
     @IsTest
-    static void aMissingCustomerFailsTheOrderUntilTheCustomerIsLoaded() {
+    static void aPaidOrderFromANewCustomerCreatesTheCustomer() {
         update new Pricebook2(Id = Test.getStandardPricebookId(), IsActive = true);
         product('45001', 'OSB-SKU-1', 999);
-        Staging_Order__c row = send(stage('6052', 'paid', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null));
-        process();
+        Staging_Order__c row = stage('6052', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
+        row.Customer__c = JSON.serialize(new Map<String, Object>{
+            'id' => 7002, 'email' => 'rohan.mehta@example.com', 'phone' => '+919830098765',
+            'first_name' => 'Rohan', 'last_name' => 'Mehta',
+            'default_address' => new Map<String, Object>{
+                'address1' => '5 Park Street', 'city' => 'Kolkata', 'country_code' => 'IN', 'zip' => '700016'
+            }
+        });
+        send(row);
 
-        Staging_Order__c done = result(row.Id);
-        Assert.areEqual('Failed', done.Processing_Status__c);
-        Assert.isTrue(done.Processing_Error__c.contains('7001'), 'Names the customer id: ' + done.Processing_Error__c);
-        Assert.isTrue(done.Processing_Error__c.contains('+919830012345'), 'Names the phone: ' + done.Processing_Error__c);
-        Assert.isTrue(done.Processing_Error__c.contains('ananya.sharma@example.com'), 'Names the email: ' + done.Processing_Error__c);
-        Assert.isTrue(done.Processing_Error__c.contains('Load the customer first'), done.Processing_Error__c);
-        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'Nothing created');
-
-        // The customer arrives, the record is set back to New: it goes through.
-        makeCustomer();
         Test.startTest();
-        update as system new Staging_Order__c(Id = row.Id, Processing_Status__c = 'New');
         process();
         Test.stopTest();
 
-        Assert.areEqual('Processed', result(row.Id).Processing_Status__c, 'Error: ' + result(row.Id).Processing_Error__c);
-        Assert.areEqual(customer.Id, orderOf(row.Id).AccountId);
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+
+        Contact created = [
+            SELECT Id, AccountId, FirstName, LastName, Email, Phone, LeadSource, MailingCity,
+                   Account.Name, Account.Business_Type__c, Account.AccountSource, Account.Phone
+            FROM Contact WHERE Shopify_Customer_Id__c = '7002' WITH SYSTEM_MODE
+        ];
+        Assert.areEqual('Rohan', created.FirstName);
+        Assert.areEqual('Mehta', created.LastName);
+        Assert.areEqual('rohan.mehta@example.com', created.Email);
+        Assert.areEqual('+919830098765', created.Phone, 'The phone as Shopify sent it');
+        Assert.areEqual('Shopify', created.LeadSource);
+        Assert.areEqual('Kolkata', created.MailingCity, 'The customer\'s own address, not the order\'s');
+        Assert.areEqual('Mehta Family (Rohan)', created.Account.Name, 'Named by the customer rules');
+        Assert.areEqual('B2C', created.Account.Business_Type__c);
+        Assert.areEqual('Shopify', created.Account.AccountSource);
+
+        Order saved = orderOf(row.Id);
+        Assert.areEqual(created.AccountId, saved.AccountId, 'The Order lands on the new customer');
+        Assert.areEqual(created.Id, saved.BillToContactId);
+        Assert.areEqual('Activated', saved.Status);
+        Assert.isNotNull(saved.Loyalty_Processed_At__c, 'And earns its points');
+        Assert.areEqual(
+            20,
+            [SELECT Points_Balance__c FROM Loyalty_Record__c WHERE Account__c = :created.AccountId WITH SYSTEM_MODE].Points_Balance__c,
+            '1,000 rupees at Silver 2%'
+        );
+    }
+
+    /** B9: the phone belongs to one Account with no matching person - a Contact is added; the Account is not renamed. */
+    @IsTest
+    static void aPaidOrderAddsAContactToTheMatchedAccount() {
+        update new Pricebook2(Id = Test.getStandardPricebookId(), IsActive = true);
+        product('45001', 'OSB-SKU-1', 999);
+        Account bare = new Account(Name = 'Mehta Household', Phone = '+919830098765');
+        insert bare;
+        Staging_Order__c row = stage('6053', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
+        row.Customer__c = JSON.serialize(new Map<String, Object>{
+            'id' => 7002, 'email' => 'rohan.mehta@example.com', 'phone' => '+919830098765',
+            'first_name' => 'Rohan', 'last_name' => 'Mehta'
+        });
+        send(row);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Contact added = [
+            SELECT Id, AccountId, FirstName, LastName FROM Contact WHERE Shopify_Customer_Id__c = '7002' WITH SYSTEM_MODE
+        ];
+        Assert.areEqual(bare.Id, added.AccountId, 'Added to the matched Account');
+        Assert.areEqual('Rohan', added.FirstName);
+        Assert.areEqual(1, [SELECT COUNT() FROM Account WITH SYSTEM_MODE], 'No second Account');
+        Assert.areEqual('Mehta Household', [SELECT Name FROM Account WHERE Id = :bare.Id WITH SYSTEM_MODE].Name,
+            'An order never renames an Account');
+        Order saved = orderOf(row.Id);
+        Assert.areEqual(bare.Id, saved.AccountId);
+        Assert.areEqual(added.Id, saved.BillToContactId);
+    }
+
+    /** B9: the phone belongs to a Contact that has no Account - the Account is created around it. */
+    @IsTest
+    static void aPaidOrderGivesALooseContactAnAccount() {
+        update new Pricebook2(Id = Test.getStandardPricebookId(), IsActive = true);
+        product('45001', 'OSB-SKU-1', 999);
+        Contact loose = new Contact(
+            FirstName = 'Rohan', LastName = 'Mehta', Phone = '+919830098765', Email = 'rohan.mehta@example.com'
+        );
+        insert as system loose;
+        Staging_Order__c row = stage('6054', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
+        row.Customer__c = JSON.serialize(new Map<String, Object>{
+            'id' => 7002, 'email' => 'rohan.mehta@example.com', 'phone' => '+919830098765',
+            'first_name' => 'Rohan', 'last_name' => 'Mehta'
+        });
+        send(row);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Contact adopted = [
+            SELECT Id, AccountId, Shopify_Customer_Id__c, Account.AccountSource FROM Contact WHERE Id = :loose.Id WITH SYSTEM_MODE
+        ];
+        Assert.isNotNull(adopted.AccountId, 'The Contact now has an Account');
+        Assert.areEqual('7002', adopted.Shopify_Customer_Id__c, 'And carries the Shopify customer id');
+        Assert.areEqual('Shopify', adopted.Account.AccountSource);
+        Assert.areEqual(1, [SELECT COUNT() FROM Contact WITH SYSTEM_MODE], 'The same person, not a second Contact');
+        Order saved = orderOf(row.Id);
+        Assert.areEqual(adopted.AccountId, saved.AccountId);
+        Assert.areEqual(loose.Id, saved.BillToContactId);
+    }
+
+    /** B9: the Contact carrying the Shopify customer id has no Account - it is given one, untouched otherwise. */
+    @IsTest
+    static void aLinkedContactWithoutAnAccountGetsOne() {
+        update new Pricebook2(Id = Test.getStandardPricebookId(), IsActive = true);
+        product('45001', 'OSB-SKU-1', 999);
+        Contact linked = new Contact(
+            FirstName = 'Ananya', LastName = 'Sharma', Phone = '+919830012345', Email = 'ananya.sharma@example.com'
+        );
+        insert as system linked;
+        linked.Shopify_Customer_Id__c = '7001';
+        update as system linked;
+        Staging_Order__c row = send(stage('6055', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Contact housed = [
+            SELECT Id, AccountId, FirstName, LastName FROM Contact WHERE Id = :linked.Id WITH SYSTEM_MODE
+        ];
+        Assert.isNotNull(housed.AccountId, 'The linked Contact now has an Account to carry the Order');
+        Assert.areEqual('Ananya', housed.FirstName, 'The Contact itself is not rewritten');
+        Order saved = orderOf(row.Id);
+        Assert.areEqual(housed.AccountId, saved.AccountId);
+        Assert.areEqual(linked.Id, saved.BillToContactId);
+    }
+
+    // =====================================================================
+    // Started but not paid (B10): a Lead or an enquiry Case
+    // =====================================================================
+
+    /** B10: a pending order from a new person becomes a Lead with the order on it. */
+    @IsTest
+    static void aPendingOrderFromANewPersonBecomesALead() {
+        Staging_Order__c row = stage('6100', 'pending', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
+        row.Customer__c = JSON.serialize(new Map<String, Object>{
+            'id' => 7002, 'email' => 'rohan.mehta@example.com', 'phone' => '+919830098765',
+            'first_name' => 'Rohan', 'last_name' => 'Mehta'
+        });
+        send(row);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.isNotNull(done.Lead__c, 'The Lead is on the staging record');
+        Assert.isNull(done.Order__c, 'Not a sale');
+        Assert.isNull(done.Case__c);
+
+        Lead saved = [
+            SELECT FirstName, LastName, Phone, Email, LeadSource, Status, Description, City
+            FROM Lead WHERE Id = :done.Lead__c WITH SYSTEM_MODE
+        ];
+        Assert.areEqual('Rohan', saved.FirstName);
+        Assert.areEqual('Mehta', saved.LastName);
+        Assert.areEqual('+919830098765', saved.Phone);
+        Assert.areEqual('rohan.mehta@example.com', saved.Email);
+        Assert.areEqual('Shopify', saved.LeadSource);
+        Assert.areEqual('New', saved.Status);
+        Assert.isTrue(saved.Description.contains('pending'), saved.Description);
+        Assert.isTrue(saved.Description.contains('Gold Chain'), saved.Description);
+        Assert.areEqual('Kolkata', saved.City, 'The billing address');
+
+        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'No Order');
+        Assert.areEqual(0, [SELECT COUNT() FROM Account WITH SYSTEM_MODE], 'No customer either - the Lead carries the interest');
+        Assert.areEqual(0, [SELECT COUNT() FROM Case WITH SYSTEM_MODE]);
+    }
+
+    /** B10: a pending order from an existing customer becomes an enquiry Case, as on the New Lead screen. */
+    @IsTest
+    static void aPendingOrderFromACustomerBecomesAnEnquiry() {
+        makeCustomer();
+        Staging_Order__c row = send(stage('6101', 'pending', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.isNotNull(done.Case__c, 'The enquiry is on the staging record');
+        Assert.isNull(done.Lead__c);
+        Assert.isNull(done.Order__c);
+
+        Case enquiry = [
+            SELECT AccountId, ContactId, Subject, Type, Status, Description, Lead_Source__c
+            FROM Case WHERE Id = :done.Case__c WITH SYSTEM_MODE
+        ];
+        Assert.areEqual(customer.Id, enquiry.AccountId);
+        Assert.areEqual(person.Id, enquiry.ContactId);
+        Assert.areEqual('Enquiry from Ananya Sharma', enquiry.Subject);
+        Assert.areEqual('Service Enquiry', enquiry.Type);
+        Assert.areEqual('Shopify', enquiry.Lead_Source__c);
+        Assert.isTrue(enquiry.Description.contains('pending'), enquiry.Description);
+
+        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'A customer gets an enquiry, not a Lead');
+        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE]);
+    }
+
+    /** B10: an open Lead with the person's phone already asks for the follow-up - nothing more is created. */
+    @IsTest
+    static void anOpenLeadIsNotDuplicated() {
+        insert new Lead(FirstName = 'Rohan', LastName = 'Mehta', Phone = '+919830098765', Status = 'New');
+        Staging_Order__c row = stage('6102', 'unpaid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
+        row.Customer__c = JSON.serialize(new Map<String, Object>{
+            'id' => 7002, 'phone' => '+919830098765', 'first_name' => 'Rohan', 'last_name' => 'Mehta'
+        });
+        send(row);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Skipped', done.Processing_Status__c);
+        Assert.isNull(done.Lead__c, 'Nothing new created');
+        Assert.areEqual(1, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'Still the one open Lead');
+    }
+
+    /** B10: one follow-up per Shopify order - a later record of the same unpaid order is Skipped. */
+    @IsTest
+    static void theInterestIsRecordedOncePerOrder() {
+        makeCustomer();
+        Staging_Order__c first = send(stage('6103', 'pending', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, '2026-11-18T05:00:00Z'));
+        process();
+        Assert.isNotNull(result(first.Id).Case__c, 'The first record raised the enquiry');
+
+        Test.startTest();
+        Staging_Order__c again = send(stage('6103', 'pending', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, '2026-11-18T07:00:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Skipped', result(again.Id).Processing_Status__c, 'Already followed up');
+        Assert.isNull(result(again.Id).Case__c);
+        Assert.areEqual(1, [SELECT COUNT() FROM Case WITH SYSTEM_MODE], 'One enquiry for the one order');
+    }
+
+    /** B10: once the Order exists, an unpaid record of it raises nothing - the sale already happened. */
+    @IsTest
+    static void aPendingRecordForAnExistingOrderIsSkipped() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        send(stage('6104', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, '2026-11-18T05:00:00Z'));
+        process();
+
+        Test.startTest();
+        Staging_Order__c pending = send(stage('6104', 'pending', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, '2026-11-18T07:00:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Skipped', result(pending.Id).Processing_Status__c);
+        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE]);
+        Assert.areEqual(0, [SELECT COUNT() FROM Case WITH SYSTEM_MODE]);
+        Assert.areEqual('paid', [SELECT Payment_Status__c FROM Order WITH SYSTEM_MODE].Payment_Status__c, 'The Order is untouched');
+    }
+
+    /** B10: every unpaid status raises the follow-up - pending, authorized, unpaid, expired and voided. */
+    @IsTest
+    static void everyUnpaidStatusRaisesTheFollowUp() {
+        List<String> statuses = new List<String>{ 'pending', 'authorized', 'unpaid', 'expired', 'voided' };
+        List<Staging_Order__c> rows = new List<Staging_Order__c>();
+        for (Integer i = 0; i < statuses.size(); i++) {
+            Staging_Order__c row = stage('61' + (10 + i), statuses[i], 100000,
+                new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
+            row.Customer__c = JSON.serialize(new Map<String, Object>{
+                'id' => 7100 + i, 'phone' => '+9198300111' + (10 + i),
+                'first_name' => 'Person', 'last_name' => 'Number' + i
+            });
+            rows.add(send(row));
+        }
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        for (Staging_Order__c row : rows) {
+            Staging_Order__c done = result(row.Id);
+            Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+            Assert.isNotNull(done.Lead__c, 'A Lead per order');
+        }
+        Assert.areEqual(5, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'Five people, five Leads');
+        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE]);
+    }
+
+    /** B10: an unpaid order with no phone and no email cannot be followed up - Failed, with the reason. */
+    @IsTest
+    static void anUnpaidOrderWithNoContactDetailsFails() {
+        Staging_Order__c row = stage('6120', 'pending', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
+        row.Customer__c = JSON.serialize(new Map<String, Object>{ 'id' => 7003 });
+        send(row);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Failed', done.Processing_Status__c);
+        Assert.isTrue(done.Processing_Error__c.contains('no phone and no email'), done.Processing_Error__c);
+        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE]);
     }
 
     // =====================================================================

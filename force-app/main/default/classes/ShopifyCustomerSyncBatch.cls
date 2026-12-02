@@ -144,18 +144,7 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
         if (String.isBlank(person.shopifyId)) {
             throw new SyncException('The Shopify customer id is blank, so the customer cannot be identified.');
         }
-        if (String.isBlank(person.email) && String.isBlank(person.phone)) {
-            throw new SyncException(
-                'No phone and no email: the customer has neither, so it cannot be matched or contacted. Nothing was created.'
-                + HOW_TO_RETRY
-            );
-        }
-        if (String.isBlank(person.lastName)) {
-            throw new SyncException(
-                'No first name, no last name and no phone: the customer has nothing to be named by. Nothing was created.'
-                + HOW_TO_RETRY
-            );
-        }
+        checkMatchable(person);
 
         // 1. The same Shopify customer, sent again
         Contact linked = contactWithShopifyId(person.shopifyId);
@@ -176,6 +165,27 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
             return joinAccount(person, new List<Id>(matchedAccounts.keySet())[0]);
         }
 
+        return adoptOrCreate(person);
+    }
+
+    /** A customer that can be neither matched nor named cannot be saved. */
+    private static void checkMatchable(Person person) {
+        if (String.isBlank(person.email) && String.isBlank(person.phone)) {
+            throw new SyncException(
+                'No phone and no email: the customer has neither, so it cannot be matched or contacted. Nothing was created.'
+                + HOW_TO_RETRY
+            );
+        }
+        if (String.isBlank(person.lastName)) {
+            throw new SyncException(
+                'No first name, no last name and no phone: the customer has nothing to be named by. Nothing was created.'
+                + HOW_TO_RETRY
+            );
+        }
+    }
+
+    /** Steps 3 and 4 of the matching: a Contact without an Account is adopted, else a new customer. */
+    private static Outcome adoptOrCreate(Person person) {
         // 3. A Contact that has no Account
         Map<String, LeadTriggerHandler.Customer> customers = LeadTriggerHandler.findCustomers(person.phones(), person.emails());
         Set<Id> looseContactIds = new Set<Id>();
@@ -193,6 +203,82 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
 
         // 4. A new customer
         return createCustomer(person);
+    }
+
+    /**
+     * The customer an Order belongs to: found by the customer rules, created
+     * when missing - a customer may well buy before ever being sent as a
+     * customer record. ShopifyOrderSyncBatch calls this with the order's
+     * customer details, so orders and customer records follow one set of
+     * rules.
+     *
+     * Unlike a customer record, an order only adds what is missing: an
+     * existing Account or Contact is never renamed and nothing on it is
+     * overwritten, because an order says less about the person than a
+     * customer record does.
+     *
+     *   1. A Contact carries the order's Shopify customer id: used as it is;
+     *      one without an Account is given one.
+     *   2. The phone or email belongs to exactly one Account: the Contact of
+     *      it that is the same person is linked (given the Shopify id and
+     *      its blanks), else a new Contact is added to the Account. More
+     *      than one Account: refused, exactly as for a customer record.
+     *   3. A Contact without an Account: an Account is created around it.
+     *   4. Nothing matches: a new Account and Contact.
+     */
+    public static Outcome customerForOrder(Staging_Customer__c form) {
+        Person person = new Person(form);
+        checkMatchable(person);
+
+        // 1. The Contact already linked to this Shopify customer
+        if (String.isNotBlank(person.shopifyId)) {
+            Contact linked = contactWithShopifyId(person.shopifyId);
+            if (linked != null) {
+                Outcome outcome = new Outcome();
+                outcome.contactId = linked.Id;
+                if (linked.AccountId != null) {
+                    outcome.accountId = linked.AccountId;
+                } else {
+                    Account created = newAccount(person, defaultOwnerId());
+                    save(created, true, 'Account');
+                    save(new Contact(Id = linked.Id, AccountId = created.Id), false, 'Contact');
+                    outcome.accountId = created.Id;
+                }
+                return outcome;
+            }
+        }
+
+        // 2. An existing customer, by phone or email
+        Map<String, List<Account>> accountsByKey = LeadTriggerHandler.findAccounts(person.phones(), person.emails());
+        Map<Id, Account> matchedAccounts = new Map<Id, Account>();
+        for (List<Account> accounts : accountsByKey.values()) {
+            matchedAccounts.putAll(accounts);
+        }
+        if (matchedAccounts.size() > 1) {
+            throw new SyncException(severalAccountsMessage(person, accountsByKey));
+        }
+        if (matchedAccounts.size() == 1) {
+            Id accountId = new List<Id>(matchedAccounts.keySet())[0];
+            Outcome outcome = new Outcome();
+            outcome.accountId = accountId;
+            Contact samePerson = null;
+            for (Contact candidate : contactsOf(accountId)) {
+                if (isSamePerson(candidate, person)) {
+                    samePerson = candidate;
+                    break;
+                }
+            }
+            if (samePerson != null) {
+                linkContact(person, samePerson, null, outcome);
+            } else {
+                Contact created = newContact(person, accountId, activeOwnerOf(accountById(accountId)));
+                save(created, true, 'Contact');
+                outcome.contactId = created.Id;
+            }
+            return outcome;
+        }
+
+        return adoptOrCreate(person);
     }
 
     // ---------------------------------------------------------------------
@@ -1069,7 +1155,8 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
     // Inner types
     // =====================================================================
 
-    private class Outcome {
+    /** Public: ShopifyOrderSyncBatch receives the customer of an order this way. */
+    public class Outcome {
         public Id accountId;
         public Id contactId;
     }

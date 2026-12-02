@@ -10,17 +10,28 @@
  * received); the older ones are Skipped as superseded. The newest record is
  * then handled:
  *
- *   - not paid or partly paid (pending, unpaid, authorized, voided,
- *     expired, refunded, partially refunded), or cancelled: Skipped.
- *     Refunds and cancellations are a later phase; an Order that already
- *     exists is not changed by such a record.
+ *   - cancelled, refunded or partly refunded: Skipped. Refunds and
+ *     cancellations are a later phase; an Order that already exists is not
+ *     changed by such a record.
+ *   - started but not paid (pending, authorized, unpaid, expired, voided):
+ *     not a sale, but someone to follow up. An enquiry Case is raised for
+ *     an existing customer, a Lead for a new one - once per Shopify order
+ *     (the Lead or Case lands on the staging record), and nothing when an
+ *     open Lead already carries the person's phone or email or the Order
+ *     already exists. The same way the abandoned checkout API works.
  *   - older than what is already on the Order (by updated_at): Skipped.
- *   - paid or partially_paid, first time: the customer is found (by the
- *     Shopify customer id on the Contact, else by phone and email with the
- *     customer matching rules), each line's product is found (by Shopify
- *     variant id, else by SKU), and one Order is created: Draft, lines
- *     added, then Activated. Amounts arrive in paise and are divided by 100
- *     here - the only place in the whole flow that converts.
+ *   - paid or partially_paid, first time: the customer is found by the
+ *     Shopify customer id on the Contact, else by the customer rules - and
+ *     created, Account and Contact, when the order is the person's first
+ *     contact with the shop (ShopifyCustomerSyncBatch.customerForOrder).
+ *     Each line's product is found (by Shopify variant id, else by SKU; a
+ *     product nowhere in Salesforce fails the whole order and nothing is
+ *     saved), and one Order is created: Draft, lines added, then Activated
+ *     - but only a fully paid order is Activated. A partly paid order (an
+ *     advance) waits in Draft and earns nothing; the paid push activates
+ *     it, and that is the moment its points are earned.
+ *     Amounts arrive in paise and are divided by 100 here - the only place
+ *     in the whole flow that converts.
  *   - sent again: the existing Order is updated - statuses, amounts,
  *     addresses and lines (matched by Shopify line id; to add or remove a
  *     line the Order steps back to Draft and is activated again).
@@ -45,15 +56,26 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
     public static final String STATUS_SKIPPED = 'Skipped';
     public static final String STATUS_FAILED = 'Failed';
 
-    /** Records per batch execution; each one needs several queries and saves. */
+    /**
+     * Records per batch execution. Each record can take several queries and
+     * saves of its own (customer resolution or creation, the Order and its
+     * lines, and the loyalty work OrderTrigger does on every paid save), so
+     * a larger scope would break the 150-DML / 200-query limits of one
+     * execution: even 50 plain new Orders alone are 151 DML statements.
+     */
     public static final Integer SCOPE_SIZE = 10;
 
     private static final String CHANNEL_SHOPIFY = 'Shopify';
     private static final String ORDER_STATUS_DRAFT = 'Draft';
     private static final String ORDER_STATUS_ACTIVATED = 'Activated';
+    /** Only a fully paid order is Activated and earns its points; a partly paid one waits in Draft. */
+    private static final String PAYMENT_PAID = 'paid';
     /** The payment statuses that make a Shopify order a sale worth recording. */
     @TestVisible
     private static final Set<String> ELIGIBLE_STATUSES = new Set<String>{ 'paid', 'partially_paid' };
+    /** The payment statuses of an order that was started but not paid: interest to follow up, as a Lead or an enquiry Case. */
+    @TestVisible
+    private static final Set<String> INTEREST_STATUSES = new Set<String>{ 'pending', 'authorized', 'unpaid', 'expired', 'voided' };
     private static final String HOW_TO_RETRY = ' After correcting it, set Processing Status back to New to process this record again.';
 
     /** Test only: the line with this Shopify line id cannot be saved. */
@@ -142,23 +164,34 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             Source source = sources.get(row.Id);
             Staging_Order__c result = new Staging_Order__c(Id = row.Id, Processed_At__c = System.now());
 
+            Boolean sale = ELIGIBLE_STATUSES.contains(source.financialStatus);
+            Boolean interest = INTEREST_STATUSES.contains(source.financialStatus)
+                && !prep.existingOrders.containsKey(source.shopifyId)
+                && !prep.interestRecorded.contains(source.shopifyId);
+
             if (winners.get(source.shopifyId) != source) {
                 // A newer record of the same order is in this run.
                 markSkipped(result);
             } else if (source.cancelled == true) {
                 markSkipped(result); // cancellations are a later phase (A13)
-            } else if (!ELIGIBLE_STATUSES.contains(source.financialStatus)) {
-                markSkipped(result); // only paid and partly paid orders are sales (A7)
+            } else if (!sale && !interest) {
+                // Refunds are a later phase (A13); interest already followed
+                // up, or the order is already a sale.
+                markSkipped(result);
             } else {
                 Savepoint beforeRow = Database.setSavepoint();
                 try {
-                    Id orderId = apply(source, prep);
-                    if (orderId == null) {
-                        markSkipped(result); // older than what the Order already carries (S9)
+                    if (sale) {
+                        Id orderId = apply(source, prep);
+                        if (orderId == null) {
+                            markSkipped(result); // older than what the Order already carries (S9)
+                        } else {
+                            result.Processing_Status__c = STATUS_PROCESSED;
+                            result.Processing_Error__c = null;
+                            result.Order__c = orderId;
+                        }
                     } else {
-                        result.Processing_Status__c = STATUS_PROCESSED;
-                        result.Processing_Error__c = null;
-                        result.Order__c = orderId;
+                        recordInterest(source, result);
                     }
                 } catch (SyncException e) {
                     Database.rollback(beforeRow);
@@ -242,7 +275,12 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         }
         save(records, true, 'Order Product');
 
-        save(new Order(Id = orderRecord.Id, Status = ORDER_STATUS_ACTIVATED), false, 'Order');
+        // Only a fully paid order is a completed sale (A25). A partly paid
+        // one - an advance - stays in Draft and earns nothing until the
+        // paid push activates it.
+        if (source.financialStatus == PAYMENT_PAID) {
+            save(new Order(Id = orderRecord.Id, Status = ORDER_STATUS_ACTIVATED), false, 'Order');
+        }
         return orderRecord.Id;
     }
 
@@ -282,7 +320,8 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         toDelete.addAll(currentByLineId.values());
 
         // Adding or removing a product needs the Order back in Draft for a
-        // moment; quantity and price changes do not.
+        // moment; quantity and price changes do not, and a Draft order (a
+        // partly paid advance, A25) takes every line change as it is.
         Boolean stepsBack = existing.Status == ORDER_STATUS_ACTIVATED
             && (!toInsert.isEmpty() || !toDelete.isEmpty());
         if (stepsBack) {
@@ -294,16 +333,147 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         save(toUpdate, false, 'Order Product');
         save(toInsert, true, 'Order Product');
 
-        // The header, brought up to date in one save. A partly paid order
-        // becoming paid earns its loyalty points on this save, through
-        // OrderTrigger.
+        // The header, brought up to date in one save. The Order ends
+        // Activated when this push says paid, or when it was Activated
+        // already - an Activated sale is never stepped back by a later
+        // record (only the refund phase will undo sales). A partly paid
+        // order staying partly paid stays in Draft. A partly paid order
+        // becoming paid is Activated and earns its loyalty points on this
+        // save, through OrderTrigger.
+        Boolean endsActivated = source.financialStatus == PAYMENT_PAID
+            || existing.Status == ORDER_STATUS_ACTIVATED;
         Order changes = new Order(Id = existing.Id);
         source.applyHeader(changes);
-        if (stepsBack || existing.Status != ORDER_STATUS_ACTIVATED) {
+        if (endsActivated && (stepsBack || existing.Status != ORDER_STATUS_ACTIVATED)) {
             changes.Status = ORDER_STATUS_ACTIVATED;
         }
         save(changes, false, 'Order');
         return existing.Id;
+    }
+
+    // =====================================================================
+    // Started but not paid (B10): a Lead or an enquiry Case to follow up
+    // =====================================================================
+
+    /**
+     * An order that was started but never paid is not a sale, but it is
+     * someone to follow up. For an existing customer an enquiry Case is
+     * raised; for a new one a Lead - and when an open Lead already carries
+     * the person's phone or email, that Lead already asks for the follow-up
+     * and nothing more is created. The same choices the abandoned checkout
+     * API makes (ShreeHariCheckoutRestResource).
+     */
+    private static void recordInterest(Source source, Staging_Order__c result) {
+        Lead record = source.interestLead();
+
+        Set<String> phones = new Set<String>(LeadTriggerHandler.phonesOf(record));
+        Set<String> emails = String.isBlank(record.Email) ? new Set<String>() : new Set<String>{ record.Email };
+        Map<String, LeadTriggerHandler.Customer> customers = LeadTriggerHandler.findCustomers(phones, emails);
+        Map<String, Lead> openLeads = LeadTriggerHandler.findOpenLeads(phones, emails);
+
+        LeadTriggerHandler.Customer match = bestMatch(record, customers);
+        if (match != null) {
+            result.Case__c = raiseEnquiry(source, record, match);
+            result.Processing_Status__c = STATUS_PROCESSED;
+            result.Processing_Error__c = null;
+            return;
+        }
+        for (String key : LeadTriggerHandler.matchKeysOf(record)) {
+            if (openLeads.containsKey(key)) {
+                markSkipped(result); // an open Lead already asks for the follow-up
+                return;
+            }
+        }
+        insertInterestLead(record);
+        result.Lead__c = record.Id;
+        result.Processing_Status__c = STATUS_PROCESSED;
+        result.Processing_Error__c = null;
+    }
+
+    /**
+     * The best customer match among the person's details, as the abandoned
+     * checkout API chooses it: an Account with its Contact, then an Account
+     * alone (it is given a Contact), then a Contact without an Account (it
+     * is given an Account). Null for a new person.
+     */
+    private static LeadTriggerHandler.Customer bestMatch(Lead record, Map<String, LeadTriggerHandler.Customer> customers) {
+        LeadTriggerHandler.Customer accountOnly;
+        LeadTriggerHandler.Customer contactOnly;
+        for (String key : LeadTriggerHandler.matchKeysOf(record)) {
+            LeadTriggerHandler.Customer match = customers.get(key);
+            if (match == null) {
+                continue;
+            }
+            if (match.accountId != null && match.contactId != null) {
+                return match;
+            }
+            if (match.accountId != null && accountOnly == null) {
+                accountOnly = match;
+            }
+            if (match.accountId == null && contactOnly == null) {
+                contactOnly = match;
+            }
+        }
+        return accountOnly != null ? accountOnly : contactOnly;
+    }
+
+    /**
+     * The enquiry Case for an existing customer, filled as on the New Lead
+     * screen (LeadUploadService.enquiryFor). A customer that is only a
+     * Contact is given an Account first; one that is only an Account is
+     * given a Contact, carrying the order's Shopify customer id.
+     */
+    private static Id raiseEnquiry(Source source, Lead record, LeadTriggerHandler.Customer customer) {
+        if (customer.accountId == null) {
+            Map<Integer, String> failures = LeadTriggerHandler.createCustomerAccounts(
+                new List<Lead>{ record },
+                new List<LeadTriggerHandler.Customer>{ customer }
+            );
+            if (!failures.isEmpty()) {
+                throw new SyncException('The customer\'s Account could not be created: ' + failures.get(0) + HOW_TO_RETRY);
+            }
+        }
+        if (customer.contactId == null) {
+            Contact person = new Contact(
+                AccountId = customer.accountId,
+                FirstName = record.FirstName,
+                LastName = record.LastName,
+                Phone = record.Phone,
+                Email = record.Email,
+                LeadSource = CHANNEL_SHOPIFY,
+                Shopify_Customer_Id__c = source.customerId
+            );
+            if (customer.ownerId != null) {
+                person.OwnerId = customer.ownerId;
+            }
+            Database.DMLOptions options = new Database.DMLOptions();
+            options.optAllOrNone = true;
+            // The customer is already known: the platform's duplicate alerts must not stop it.
+            options.DuplicateRuleHeader.allowSave = true;
+            try {
+                Database.insert(person, options, AccessLevel.SYSTEM_MODE);
+            } catch (DmlException e) {
+                throw new SyncException('The customer\'s Contact could not be created: ' + e.getDmlMessage(0) + HOW_TO_RETRY);
+            }
+            customer.contactId = person.Id;
+        }
+        Case enquiry = LeadUploadService.enquiryFor(record, customer);
+        save(enquiry, true, 'enquiry Case');
+        return enquiry.Id;
+    }
+
+    /** Inserts the Lead, letting the active assignment rule route it, as the website APIs do. */
+    private static void insertInterestLead(Lead record) {
+        Database.DMLOptions options = new Database.DMLOptions();
+        options.optAllOrNone = true;
+        if (ShreeHariLeadRestResource.hasActiveLeadAssignmentRule()) {
+            options.assignmentRuleHeader.useDefaultRule = true;
+        }
+        try {
+            Database.insert(record, options, AccessLevel.SYSTEM_MODE);
+        } catch (DmlException e) {
+            throw new SyncException('The Lead could not be saved: ' + e.getDmlMessage(0) + HOW_TO_RETRY);
+        }
     }
 
     // =====================================================================
@@ -346,9 +516,10 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
 
     private class Prep {
         public Map<String, Order> existingOrders = new Map<String, Order>();
+        /** The Shopify order ids whose interest is already a Lead or a Case, on an earlier staging record. */
+        public Set<String> interestRecorded = new Set<String>();
         private Map<Id, List<OrderItem>> itemsByOrder = new Map<Id, List<OrderItem>>();
         private Map<String, Contact> contactsByShopifyId = new Map<String, Contact>();
-        private Map<String, LeadTriggerHandler.Customer> customersByKey;
         public Map<String, Product2> productsByVariantId = new Map<String, Product2>();
         private Map<String, Product2> productsBySku = new Map<String, Product2>();
         private Map<String, List<Product2>> productsByCode = new Map<String, List<Product2>>();
@@ -359,8 +530,7 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         public Prep(List<Source> winners) {
             Set<String> orderIds = new Set<String>();
             Set<String> customerIds = new Set<String>();
-            Set<String> phones = new Set<String>();
-            Set<String> emails = new Set<String>();
+            Set<String> interestIds = new Set<String>();
             Set<String> variantIds = new Set<String>();
             Set<String> skus = new Set<String>();
 
@@ -369,11 +539,11 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
                 if (source.customerId != null) {
                     customerIds.add(source.customerId);
                 }
-                if (source.matchPhone != null) {
-                    phones.add(source.matchPhone);
-                }
-                if (source.email != null) {
-                    emails.add(source.email.toLowerCase());
+                if (source.cancelled != true && INTEREST_STATUSES.contains(source.financialStatus)) {
+                    // Every form the same id may have been stored under.
+                    interestIds.add(source.row.Id__c);
+                    interestIds.add(source.shopifyId);
+                    interestIds.add('gid://shopify/Order/' + source.shopifyId);
                 }
                 for (Line line : source.parsedLines) {
                     if (line.variantId != null) {
@@ -382,6 +552,16 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
                     if (line.sku != null) {
                         skus.add(line.sku);
                     }
+                }
+            }
+
+            if (!interestIds.isEmpty()) {
+                for (Staging_Order__c earlier : [
+                    SELECT Id__c FROM Staging_Order__c
+                    WHERE Id__c IN :interestIds AND (Lead__c != null OR Case__c != null)
+                    WITH SYSTEM_MODE
+                ]) {
+                    interestRecorded.add(shopifyIdOf(earlier.Id__c));
                 }
             }
 
@@ -414,7 +594,6 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             ]) {
                 contactsByShopifyId.put(person.Shopify_Customer_Id__c, person);
             }
-            customersByKey = LeadTriggerHandler.findCustomers(phones, emails);
 
             for (Product2 product : [
                 SELECT Id, Name, Shopify_Variant_Id__c, StockKeepingUnit, ProductCode
@@ -478,67 +657,34 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         }
 
         /**
-         * The customer of the order: the Contact carrying its Shopify
-         * customer id, else the one customer its phone or email belongs to
-         * (the same matching the customer records use). Not found, or found
-         * twice, fails the order (S3, O-36).
+         * The customer of the order (S3, B9): the Contact carrying its
+         * Shopify customer id, else whatever the customer rules find - and
+         * when nothing or only a part is found, the customer is completed
+         * or created (ShopifyCustomerSyncBatch.customerForOrder), because a
+         * new customer may well make a purchase before ever being sent as a
+         * customer record. Only an ambiguous match - the phone and the
+         * email on different Accounts - still fails the order.
          */
         public Buyer buyerFor(Source source) {
             Buyer buyer = new Buyer();
 
             if (source.customerId != null) {
                 Contact person = contactsByShopifyId.get(source.customerId);
-                if (person != null) {
-                    if (person.AccountId == null) {
-                        throw new SyncException(
-                            'The customer (Shopify customer id ' + source.customerId + ') is the Contact "'
-                            + person.Name + '", but that Contact has no Account to put the Order on.' + HOW_TO_RETRY
-                        );
-                    }
+                if (person != null && person.AccountId != null) {
                     buyer.accountId = person.AccountId;
                     buyer.contactId = person.Id;
                     return buyer;
                 }
             }
 
-            Map<Id, LeadTriggerHandler.Customer> byAccount = new Map<Id, LeadTriggerHandler.Customer>();
-            if (source.matchPhone != null) {
-                LeadTriggerHandler.Customer match = customersByKey.get(LeadTriggerHandler.phoneKey(source.matchPhone));
-                if (match != null) {
-                    byAccount.put(match.accountId, match);
-                }
+            try {
+                ShopifyCustomerSyncBatch.Outcome customer = ShopifyCustomerSyncBatch.customerForOrder(source.customerForm());
+                buyer.accountId = customer.accountId;
+                buyer.contactId = customer.contactId;
+                return buyer;
+            } catch (ShopifyCustomerSyncBatch.SyncException e) {
+                throw new SyncException(e.getMessage());
             }
-            if (source.email != null) {
-                LeadTriggerHandler.Customer match = customersByKey.get(LeadTriggerHandler.emailKey(source.email));
-                if (match != null) {
-                    byAccount.put(match.accountId, match);
-                }
-            }
-
-            if (byAccount.size() > 1) {
-                List<String> names = new List<String>();
-                for (LeadTriggerHandler.Customer match : byAccount.values()) {
-                    names.add('"' + match.accountName + '" (' + match.accountId + ')');
-                }
-                names.sort();
-                throw new SyncException(
-                    'The phone and the email of the order belong to different customers: ' + String.join(names, ' and ')
-                    + '. Merge or correct the Accounts.' + HOW_TO_RETRY
-                );
-            }
-            if (byAccount.isEmpty()) {
-                throw new SyncException(
-                    'The customer of the order was not found: no Contact has the Shopify customer id '
-                    + (source.customerId == null ? '(none sent)' : source.customerId)
-                    + ', and no customer has the phone ' + (source.phone == null ? '(none sent)' : source.phone)
-                    + ' or the email ' + (source.email == null ? '(none sent)' : source.email)
-                    + '. Load the customer first, then set this record back to New.'
-                );
-            }
-            LeadTriggerHandler.Customer match = byAccount.values()[0];
-            buyer.accountId = match.accountId;
-            buyer.contactId = match.contactId;
-            return buyer;
         }
 
         /** The product of a line: by Shopify variant id, else by its SKU (S4). */
@@ -594,9 +740,13 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         public Boolean cancelled;
         public Datetime updatedAt;
         public String customerId;
+        public String firstName;
+        public String lastName;
         public String phone;
-        public String matchPhone;
         public String email;
+        private Boolean acceptsMarketing = false;
+        private String customerTags;
+        private String defaultAddress;
         public List<Line> parsedLines = new List<Line>();
         private List<Line> soldLines;
 
@@ -611,8 +761,17 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             if (parsed instanceof Map<String, Object>) {
                 Map<String, Object> customer = (Map<String, Object>) parsed;
                 customerId = shopifyIdOf(text(customer.get('id')));
+                firstName = text(customer.get('first_name'));
+                lastName = text(customer.get('last_name'));
                 phone = text(customer.get('phone'));
                 email = text(customer.get('email'));
+                acceptsMarketing = customer.get('accepts_marketing') instanceof Boolean
+                    && (Boolean) customer.get('accepts_marketing');
+                customerTags = text(customer.get('tags'));
+                Object sentAddress = customer.get('default_address');
+                if (sentAddress instanceof Map<String, Object>) {
+                    defaultAddress = JSON.serialize(sentAddress);
+                }
             }
             if (phone == null) {
                 phone = clean(row.Phone__c);
@@ -620,7 +779,6 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             if (email == null) {
                 email = clean(row.Email__c);
             }
-            matchPhone = ShopifyCustomerSyncBatch.matchForm(phone);
 
             Object sent = parse(row.Line_Items__c);
             if (sent instanceof List<Object>) {
@@ -654,6 +812,79 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         /** When the customer bought: created_at, else when Salesforce received the record (O-04, O-05). */
         public Datetime purchaseDate() {
             return row.Created_At__c != null ? row.Created_At__c : row.CreatedDate;
+        }
+
+        /**
+         * The order's customer details in the form the customer rules read
+         * (B9). Never saved: ShopifyCustomerSyncBatch.customerForOrder only
+         * reads it, exactly as it reads a staged customer record.
+         */
+        public Staging_Customer__c customerForm() {
+            return new Staging_Customer__c(
+                Id__c = customerId,
+                First_Name__c = firstName,
+                Last_Name__c = lastName,
+                Email__c = email,
+                Phone__c = phone,
+                Accepts_Marketing__c = acceptsMarketing,
+                Default_Address__c = defaultAddress,
+                Tags__c = customerTags
+            );
+        }
+
+        /**
+         * The Lead raised for an order that was started but not paid (B10),
+         * named like the abandoned checkout: the first name alone becomes
+         * the Last Name, and with no name at all the phone number does.
+         */
+        public Lead interestLead() {
+            if (phone == null && email == null) {
+                throw new SyncException(
+                    'The order was not paid and has no phone and no email, so no one can be followed up for it.' + HOW_TO_RETRY
+                );
+            }
+            String first = firstName;
+            String last = lastName;
+            if (last == null) {
+                last = first != null ? first : phone;
+                first = null;
+            }
+            if (last == null) {
+                throw new SyncException(
+                    'The order was not paid and has no customer name and no phone, so the follow-up Lead cannot be named.' + HOW_TO_RETRY
+                );
+            }
+
+            Lead record = new Lead(
+                FirstName = first == null ? null : first.left(40),
+                LastName = last.left(80),
+                Phone = phone,
+                Email = email,
+                LeadSource = CHANNEL_SHOPIFY,
+                Status = 'New',
+                Description = interestDescription()
+            );
+            Object billing = parse(row.Billing_Address__c);
+            if (billing instanceof Map<String, Object>) {
+                new ShopifyCustomerSyncBatch.Address((Map<String, Object>) billing).applyTo(record, '');
+            }
+            return record;
+        }
+
+        /** What the order was about: its name, its payment status and the product titles. */
+        private String interestDescription() {
+            List<String> titles = new List<String>();
+            for (Line line : parsedLines) {
+                if (line.title != null && !titles.contains(line.title)) {
+                    titles.add(line.title);
+                }
+            }
+            String name = row.Name__c != null ? row.Name__c : shopifyId;
+            String about = 'Shopify order ' + name + ', payment ' + financialStatus + '.';
+            if (!titles.isEmpty()) {
+                about += ' Products: ' + String.join(titles, ', ') + '.';
+            }
+            return about.left(32000);
         }
 
         /** The lines that were sold: one per entry of line_items with a quantity above zero (O-44). */
