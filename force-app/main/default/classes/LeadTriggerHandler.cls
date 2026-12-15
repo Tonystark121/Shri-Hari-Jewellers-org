@@ -354,6 +354,8 @@ public class LeadTriggerHandler {
         'A Lead cannot be created as Converted. It converts only with its first bill, through the Convert button. '
         + 'Leave Status blank for New, or use another status.';
     @TestVisible
+    private static final String AGENT_NAME_REQUIRED = 'Agent Name is required when Lead Source is Field Sales.';
+    @TestVisible
     private static final String SAME_AS_ANOTHER_IN_SAVE =
         'Same phone, WhatsApp number or email as another Lead in this save.';
     @TestVisible
@@ -362,6 +364,7 @@ public class LeadTriggerHandler {
         + 'which raises an enquiry (Case) for the existing customer instead.';
 
     private static final String MARRIED = 'Married';
+    private static final String FIELD_SALES = 'Field Sales';
 
     private static Boolean insertRulesApply() {
         return !Test.isRunningTest() || applyInsertRulesInTests;
@@ -372,8 +375,9 @@ public class LeadTriggerHandler {
      * every new Lead so that a direct insert is treated the same way, in the
      * same order:
      *   1. the row's own values - Last Name (the platform), Phone and Product
-     *      Description required; everything else optional and checked only
-     *      when given;
+     *      Description required; Agent Name required when Lead Source is
+     *      Field Sales and cleared otherwise; everything else optional and
+     *      checked only when given;
      *   2. the same person twice in one save - the later one is refused;
      *   3. an existing customer - refused, with a message to use the Upload
      *      Leads button, which raises the enquiry Case;
@@ -513,6 +517,15 @@ public class LeadTriggerHandler {
                 return notValid(entered, picklists.get(field), activeValues(field));
             }
             leadRecord.put(field, value);
+        }
+
+        // Agent Name: required for Field Sales, kept only then (as on the New Lead screen).
+        if (leadRecord.LeadSource == FIELD_SALES) {
+            if (String.isBlank(leadRecord.Agent_Name__c)) {
+                return AGENT_NAME_REQUIRED;
+            }
+        } else {
+            leadRecord.Agent_Name__c = null;
         }
 
         if (leadRecord.Anniversary_Date__c != null) {

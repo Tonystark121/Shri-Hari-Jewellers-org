@@ -34,10 +34,6 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
     /** Records per batch execution; each one needs several queries and saves. */
     public static final Integer SCOPE_SIZE = 10;
 
-    /** Name of the user who owns the customers created from Shopify. */
-    @TestVisible
-    private static final String OWNER_NAME = 'ShreeHari Admin';
-
     private static final String SOURCE_SHOPIFY = 'Shopify';
     private static final String BUSINESS_TYPE_B2B = 'B2B';
     private static final String BUSINESS_TYPE_B2C = 'B2C';
@@ -623,22 +619,14 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
         return record;
     }
 
-    private static Id defaultOwner;
-
     /**
-     * Owner of the Accounts and Contacts created here: the active user named
-     * "ShreeHari Admin". The integration user only brings the data in and
-     * owns no customers. Without such a user, the user running the job.
+     * Owner of the Accounts and Contacts created here: the user the job runs
+     * as (who started or scheduled it), so the owner is the same user shown
+     * as Created By.
      */
     @TestVisible
     private static Id defaultOwnerId() {
-        if (defaultOwner == null) {
-            List<User> admins = [
-                SELECT Id FROM User WHERE Name = :OWNER_NAME AND IsActive = TRUE WITH SYSTEM_MODE ORDER BY CreatedDate LIMIT 1
-            ];
-            defaultOwner = admins.isEmpty() ? UserInfo.getUserId() : admins[0].Id;
-        }
-        return defaultOwner;
+        return UserInfo.getUserId();
     }
 
     private static Id activeOwnerOf(Account accountRecord) {

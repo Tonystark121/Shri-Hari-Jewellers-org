@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Merged_Into__c</fullName>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <description>Set by the Merge Leads button: the Lead this one was merged into (Is Merged is ticked and Status is Unqualified).</description>
+    <inlineHelpText>The Lead this Lead was merged into. Work on that Lead instead.</inlineHelpText>
+    <label>Merged Into</label>
+    <referenceTo>Lead</referenceTo>
+    <relationshipLabel>Merged Leads</relationshipLabel>
+    <relationshipName>Merged_Leads</relationshipName>
+    <required>false</required>
+    <trackFeedHistory>false</trackFeedHistory>
+    <trackHistory>false</trackHistory>
+    <type>Lookup</type>
+</CustomField>

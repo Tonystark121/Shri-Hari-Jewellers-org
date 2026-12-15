@@ -124,7 +124,7 @@ private class ShopifyCustomerSyncBatchTest {
         Assert.areEqual('+919830012345', created.Phone, 'Phone is saved as sent');
         Assert.areEqual('ananya.sharma@example.com', created.Email__c);
         Assert.isTrue(created.Email_Opt_In__c);
-        Assert.areEqual(ShopifyCustomerSyncBatch.defaultOwnerId(), created.OwnerId, 'Owned by ShreeHari Admin');
+        Assert.areEqual(UserInfo.getUserId(), created.OwnerId, 'Owned by the user running the job');
         Assert.areEqual(created.OwnerId, [SELECT OwnerId FROM Contact WHERE AccountId = :created.Id WITH SYSTEM_MODE].OwnerId);
         Assert.areEqual('12/1 Lake View Road, Flat 4B', created.BillingStreet);
         Assert.areEqual('Kolkata', created.BillingCity);
@@ -664,13 +664,8 @@ private class ShopifyCustomerSyncBatchTest {
     }
 
     @IsTest
-    static void ownerIsTheShreeHariAdminUser() {
-        List<User> admins = [
-            SELECT Id FROM User WHERE Name = :ShopifyCustomerSyncBatch.OWNER_NAME AND IsActive = TRUE
-            WITH SYSTEM_MODE ORDER BY CreatedDate LIMIT 1
-        ];
-        Id expected = admins.isEmpty() ? UserInfo.getUserId() : admins[0].Id;
-        Assert.areEqual(expected, ShopifyCustomerSyncBatch.defaultOwnerId());
+    static void ownerIsTheUserRunningTheJob() {
+        Assert.areEqual(UserInfo.getUserId(), ShopifyCustomerSyncBatch.defaultOwnerId());
     }
 
     @IsTest

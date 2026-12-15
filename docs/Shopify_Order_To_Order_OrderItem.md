@@ -98,6 +98,58 @@ Related documents: [Customer](Shopify_Customer_To_Account_Contact.md), [Product]
 | A24 | A product that is not found still fails the whole order; nothing is saved for it (A14 confirmed). | 2026-12-02 |
 | A25 | A partly paid order (an advance) is created in **Draft** with its products and earns nothing. The fully paid push **Activates** it, and that is when its loyalty is earned. Only a fully paid order is a completed, Activated sale. An Activated Order is never stepped back by a later record - only the refund phase will undo sales. | 2026-12-02 |
 
+### 2.1e Cancellation (decided 2026-12-03)
+
+| # | Decision | Date |
+|---|---|---|
+| A26 | A cancelled Shopify order is no longer skipped: the existing Order is set to **Cancelled** (new Order Status value, Activated category) with Cancelled At, Cancel Reason and the payment status sent. An order cancelled before it reached Salesforce is skipped. A cancelled Order is final: later records are skipped and it cannot be set back to another status. | 2026-12-03 |
+| A27 | The reversal lives in `OrderTrigger`, so a Shopify cancellation, a cancellation by hand on the Order page and later POS behave the same. All or nothing, once (Loyalty Reversed At). | 2026-12-03 |
+| A28 | Points earned on a cancelled order are taken back **in full**: its own lot first, then the part already spent from the household's other usable points, oldest first; the balance never goes below 0 and any shortfall is written off and stated on the ledger. The own lot becomes **Cancelled** (not Expired, so expiry reports stay true); an already Expired lot stays Expired. | 2026-12-03 |
+| A29 | Points the cancelled order **redeemed** are given back as a new Restored lot valid 365 days; the **gift voucher** it redeemed goes back to Active (Expired when past its date). | 2026-12-03 |
+| A30 | Last 12 Month Spend, CLV (real time and nightly) leave cancelled orders out; tier follows. Points of later bills are not recalculated (S11). | 2026-12-03 |
+
+### 2.1f Every payment status is an Order (decided with the client, 2026-12-14)
+
+| # | Decision | Date |
+|---|---|---|
+| A31 | Every Shopify order becomes an Order, whatever its payment status (`authorized`, `expired`, `paid`, `partially_paid`, `partially_refunded`, `pending`, `refunded`, `unpaid`, `voided`). The Shopify status is kept in **Payment Status** and follows every later push; Order Status stays Draft / Activated / Cancelled. The customer is found or created for every order. Only `paid` Activates the Order and earns loyalty. **No Lead and no enquiry Case is raised from an order.** Replaces A23, B10 and B11, and the Skipped part of A13 and S1. | 2026-12-14 |
+| A32 | An order cancelled before it reached Salesforce is created as a **Cancelled** Order, so the customer's history is complete. It never earns. Replaces the "skipped" sentence of A26. | 2026-12-14 |
+| A33 | Reversal is "roll back whatever we can": a cancellation, and a full refund (Payment Status `refunded`) without a cancellation, both reverse the loyalty as in A27 to A30. A shortfall is written off (A28). A part refund (`partially_refunded`) keeps its points; only the payment status changes. | 2026-12-14 |
+| A34 | A product that is not found still fails the whole order, for every status (A24 confirmed again). | 2026-12-14 |
+
+Choices made while building A31 to A33:
+
+| # | Choice |
+|---|---|
+| B13 | An order that arrives paid and cancelled at once must not earn points only to lose them. The Order carries Cancelled At from its first save, and `OrderTrigger` never earns on an Order that carries Cancelled At. |
+| B14 | A full refund keeps the Order's Status (Activated); the ledger row says "refunded" instead of "cancelled". An order refunded and later cancelled is reversed once, on the refund. |
+| B15 | A gift voucher is reopened only when no other standing bill has redeemed it since (a voucher set back to Active by hand and used again stays Redeemed). |
+| B16 | A record with no payment status is Failed with the reason (it was Skipped before). |
+| B17 | Cancelling an existing Order also brings Total Refunded Amount up to date. |
+
+### 2.1g Cancellation period (decided 2026-12-14)
+
+Taking back points a customer has already spent is a business loss that cannot be recovered, so it must not arise. Replaces A28.
+
+| # | Decision | Date |
+|---|---|---|
+| A35 | Points earned on a paid order are **held** for a cancellation period of 7 days: the Earn row is saved as **Pending**, outside the balance and not redeemable, and is released into the balance when the period has passed. All channels. The period counts from the day the Order became paid; the 365-day expiry runs from the release date. | 2026-12-14 |
+| A36 | The period is the custom metadata Loyalty General Setting "Default", Cancellation Period Days = 7. The release is timed by a record-triggered flow on Loyalty Transaction with a scheduled path fixed at 7 days after Created Date. The two are kept equal by hand. | 2026-12-14 |
+| A37 | An order cancelled or fully refunded **inside** the period only has its Pending row cancelled. One cancelled or refunded **after** the period keeps its released points: nothing is taken back, and the staging record's Processing Error says so (the record still ends Processed). Points and the gift voucher the order redeemed are given back in both cases. | 2026-12-14 |
+| A38 | No new Apex class: the flow calls the existing Allot Loyalty Points action of `LoyaltyEngine` with the row to release. | 2026-12-14 |
+
+Choices made while building A35 to A38:
+
+| # | Choice |
+|---|---|
+| B18 | The release runs in Apex (`LoyaltyEngine.releasePending`) with the Loyalty Record locked, and checks again that the order is not Cancelled or refunded. A row no longer Pending is left alone, so a repeated call does nothing. |
+| B19 | Pending Points on the Loyalty Record is a roll-up of the Pending rows, shown on the layout. |
+| B20 | Points released today cannot pay for a bill dated earlier (Credit Date = release date), by the existing rule that a lot is usable from its Credit Date. |
+| B21 | Last Transaction Date moves when the points are released, not when they are held. |
+| B22 | Apex tests do not read the org's setting: they earn at once unless the test sets the period. The scheduled path itself cannot run in an Apex test; it is to be checked in UAT. |
+
+The full processing reference, kept current with the code, is [ShopifyOrderSyncBatch_Processing.md](ShopifyOrderSyncBatch_Processing.md).
+
 ### 2.1d Choices made while building A22 and A23 (reported, not yet confirmed)
 
 | # | Choice |
@@ -113,14 +165,14 @@ How it will be built unless changed.
 
 | # | Assumption |
 |---|---|
-| S1 | An order that arrives as `refunded`, `partially_refunded`, or with `cancelled` true, is Skipped: no Order is created and an existing Order is not changed (decision A13). |
+| S1 | Replaced by A31 and A33 (2026-12-14): a `refunded` or `partially_refunded` order is created or updated like any other; a full refund reverses the loyalty. A cancelled order is handled by A26-A30 and A32. |
 | S2 | The Order is saved as Draft, its lines are added, then it is Activated when fully paid; a partly paid order stays in Draft (A25). Record type is "Order". |
 | S3 | The customer is looked up by Shopify customer id on the Contact, then by the order's phone and email with the customer matching rules. One that is not found, or only found in part, is created or completed by the same rules (A22, B9). Only a phone and email on two different Accounts still fails the order. |
 | S4 | A product is looked up by Shopify variant id, then by SKU. |
 | S5 | Unit Price of a line is the line's `final_price` ÷ 100 (the price after line discounts). Quantity is the line's `quantity`. |
 | S6 | Bill Amount and Net Amount are `total_price` ÷ 100. No voucher and no points redeemed are read from a Shopify order. |
 | S7 | Order Start Date is the date of `created_at` in India time. Purchase Date keeps the date and time. |
-| S8 | When several staging rows for one order wait in the same run, the newest row decides (by `updated_at`, then by when it was received); the others are Skipped as superseded. When that newest row is not a sale (refunded, cancelled, pending), nothing is created - an older paid row never resurrects a sale Shopify has already undone. A row without `updated_at` loses to one that carries it. |
+| S8 | When several staging rows for one order wait in the same run, the newest row decides (by `updated_at`, then by when it was received); the others are Skipped as superseded. The Order is created at the status of that newest row - an older paid row never earns for a sale Shopify has already undone. A row without `updated_at` loses to one that carries it. |
 | S9 | A row older than what is already on the Order (by `updated_at`) is Skipped. |
 | S10 | When a later payload changes the lines, the Order Products are updated, added or removed by Shopify line id. |
 | S11 | When the total of an order changes after its points were earned, the points are not recalculated. |
@@ -133,12 +185,17 @@ How it will be built unless changed.
 
 | ID | Payload arrives as | Order in Salesforce | Loyalty | Status |
 |---|---|---|---|---|
-| O-01 | `pending`, `unpaid`, `authorized`, `voided`, `expired` | No Order. An enquiry Case for an existing customer, a Lead for a new person, once per Shopify order; nothing when an open Lead already carries the phone or email, or the Order already exists. Row Processed with the Lead or Case on it, else Skipped. | – | Agreed (A23) |
+| O-01 | `pending`, `unpaid`, `authorized`, `voided`, `expired`, order not yet in Salesforce | Created in **Draft** on its customer (found or created) with its products. Payment Status as sent. No Lead, no Case. | Nothing | Agreed (A31) |
 | O-02 | `partially_paid`, order not yet in Salesforce | Created in **Draft** with its products. Payment Status = partially_paid. A later partly paid push updates it; it stays Draft. | Nothing yet | Agreed (A25) |
 | O-03 | `paid`, order not yet in Salesforce | Created and Activated. Payment Status = paid. | Points earned once | Agreed |
 | O-04 | `paid`, order already in Salesforce as partially_paid | Updated and **Activated**. Payment Status = paid. | Points earned once | Agreed (A25) |
 | O-05 | Same order again, still `paid` (fulfilment change, edit) | Updated: statuses, addresses, amounts, lines. | Nothing; already earned | Assumed |
-| O-06 | `refunded`, `partially_refunded`, or `cancelled` true | Skipped. Existing Order not changed. | Nothing | Later |
+| O-06 | `refunded` (not cancelled), Order in Salesforce | Updated; Payment Status = refunded; Status unchanged. | Reversed as for a cancellation, once | Agreed (A33) |
+| O-06c | `partially_refunded` (not cancelled), Order in Salesforce | Updated; Payment Status = partially_refunded. | Points kept | Agreed (A33) |
+| O-06d | `refunded` or `partially_refunded`, order not yet in Salesforce | Created in **Draft**. | Nothing | Agreed (A31) |
+| O-06a | `cancelled` true, Order in Salesforce | Order set to Cancelled (Cancelled At, Cancel Reason, payment status). Final. | Earned points taken back in full, redeemed points and voucher given back, spend and CLV leave it out | Agreed (A26-A30) |
+| O-06b | `cancelled` true, Order not in Salesforce | Created as a **Cancelled** Order on its customer, with its products. | Never earns | Agreed (A32) |
+| O-06e | Any status other than `paid`, Order already in Salesforce | Updated; Payment Status as sent. Draft stays Draft, Activated stays Activated. | Nothing new | Agreed (A31) |
 | O-07 | Customer not found, or found in part | The Account and Contact are created or completed by the customer rules, and the Order lands on them. Failed only when the phone and email sit on two different Accounts, or the order has neither a name nor contact details. | Points earned as usual | Agreed (A22) |
 | O-08 | A line's product not found | Failed: the reason names the line, its variant id and SKU. | – | Agreed |
 | O-09 | Order has no lines | Failed: an Order cannot be activated without products. | – | Assumed |
@@ -272,6 +329,29 @@ update old;
 
 Done on 2026-12-02, right after the deploy: exactly 10 rows skipped.
 
+## 5d. Built for cancellation (2026-12-03, not deployed)
+
+| Type | Name | Change |
+|---|---|---|
+| Order Status value | Cancelled | New, Activated category |
+| Field | `Order.Cancelled_At__c` | New, date/time |
+| Field | `Order.Cancel_Reason__c` | New picklist, Shopify's six values (customer, declined, fraud, inventory, staff, other) |
+| Field | `Order.Loyalty_Reversed_At__c` | New, date/time stamp |
+| Picklist value | `Loyalty_Transaction__c.Transaction_Type__c` | + Restored, + Cancelled |
+| Picklist value | `Loyalty_Transaction__c.Status__c` | + Cancelled |
+| Apex | `LoyaltyEngine` | New `reverseCancelled`; Restored joins the lot types (spendable, expires through the existing expiry job) |
+| Apex | `GiftVoucherRedemption` | New `reopenVouchers` |
+| Apex | `OrderTriggerHandler` | Reversal on becoming Cancelled, Cancelled At stamped, reopen refused, cancelled orders never earn, spend and CLV leave them out |
+| Apex | `ShreeHariTrailingSpendBatch` | Nightly window leaves cancelled orders out |
+| Apex | `ShopifyOrderSyncBatch` | Cancelled branch (`cancelOrder`); a Cancelled Order is final |
+| Apex test | `OrderCancellationTest` | New, 12 tests |
+| Apex test | `ShopifyOrderSyncBatchTest` | + 4 cancellation tests (31 in all) |
+| Layout | Order Layout | Cancel Reason and Cancelled At beside Status; Loyalty Reversed At beside Loyalty Processed At |
+| Permission set | `ShreeHari_CRM_User` | Read on the three new fields; edit on Cancel Reason |
+| Manifest | `manifest/order-cancellation/package.xml` | All of the above |
+
+Validated check-only against UAT: 15 components, 189 tests across 9 suites, 0 failures (`0Afh2000000FhXhCAK`). At deploy: the one-off admin field grant for the three new Order fields, and the tests listed in the manifest's change-log entry.
+
 ## 6. Build sequence
 
 | Phase | What | Done when |
@@ -310,3 +390,8 @@ Done on 2026-12-02, right after the deploy: exactly 10 rows skipped.
 | 2026-12-02 | Batch review (A22 to A24): a paid order's missing customer is created, a partial match completed (`ShopifyCustomerSyncBatch.customerForOrder`, B9); unpaid orders (`pending`, `authorized`, `unpaid`, `expired`, `voided`) raise an enquiry Case or a Lead once per order, like the abandoned checkout (B10, new Lead and Case lookups on Staging Order); a missing product still fails the order; scope back to 10 (B12). Validated check-only against UAT: 7 components, 60 tests, 0 failures. Not deployed. |
 | 2026-12-02 | A25: a partly paid order is created in Draft with its products and earns nothing; the fully paid push Activates it and earns the points in the same save. An Activated Order is never stepped back by a later record. Not deployed. |
 | 2026-12-02 | **Phase 3 deployed to UAT** (0Afh2000000FbGzCAK, 7 components, 61 tests; admin grant 0Afh2000000FbIbCAK for the two staging lookups). SO-0 to SO-9 set to Skipped **by name** - the doc's earlier skip-everything script was corrected, because staging already held ~4,250 real orders pushed since 2026-11-30, and they stay New. No job scheduled; first run awaits the word. |
+| 2026-12-03 | Cancellation built (A26 to A30, user's decisions): a cancelled Shopify order sets the Order to Cancelled; `OrderTrigger` reverses its loyalty once (earned points taken back in full with written-off shortfall, redeemed points restored as a 365-day lot, voucher reopened) and spend and CLV leave it out. Processing reference [ShopifyOrderSyncBatch_Processing.md](ShopifyOrderSyncBatch_Processing.md) added. Validated check-only: 15 components, 189 tests, 0 failures (0Afh2000000FhXhCAK). **Not deployed.** Deploy with `-l RunSpecifiedTests` and the tests OrderCancellationTest, ShopifyOrderSyncBatchTest, OrderTriggerHandlerTest, LoyaltyEngineTest, GiftVoucherRedemptionTest, ShreeHariTrailingSpendBatchTest, LoyaltyPointsExpiryBatchTest, LeadConversionTransactionServiceTest, ShopifyCustomerSyncBatchTest. |
+| 2026-12-14 | Client decision (A31 to A34): every payment status creates an Order at that status, with the customer found or created; only `paid` Activates and earns; no Lead or Case from orders; an order that arrives cancelled is created Cancelled; a full refund reverses loyalty like a cancellation, a part refund keeps its points. Lead/Case code removed from `ShopifyOrderSyncBatch`; `OrderTriggerHandler`, `LoyaltyEngine`, `GiftVoucherRedemption` and the tests updated (B13 to B17). Validated check-only against UAT: 13 components, 167 tests, 0 failures (0Afh2000000HJKoCAO). **Not deployed.** Deploy with `manifest/order-cancellation/package.xml`, `-l RunSpecifiedTests` and the tests ShopifyOrderSyncBatchTest, OrderCancellationTest, OrderTriggerHandlerTest, LoyaltyEngineTest, GiftVoucherRedemptionTest, ShreeHariTrailingSpendBatchTest, LoyaltyPointsExpiryBatchTest, LeadConversionTransactionServiceTest. |
+| 2026-12-14 | Cancellation period built (A35 to A38): points held as Pending for 7 days, released by the flow `Loyalty_Transaction_Release_Pending_Points` through `LoyaltyEngine`; cancellation inside the period drops the Pending row, after it the points stay and Processing Error says so. The take-back from other points and the write-off (A28) are removed. New: `Loyalty_General_Setting__mdt` + record Default, `Loyalty_Record__c.Pending_Points__c`, Status value Pending, the flow. Validated check-only against UAT: 19 components, 169 tests, 0 failures (0Afh2000000HOh3CAG). **Not deployed.** |
+| 2026-12-14 | Order amounts completed: new Order fields **Line Items Price** (`line_items_subtotal_price`) and **Total Duties** (`total_duties`), mapped by the batch, on the Order layout and in the permission set. Tax Price, Shipping Price, Total Discounts, Subtotal Price and Total Refunded Amount were already mapped. New Order flow: descriptions brought in line with the cancellation period (no logic change needed). Validated check-only against UAT with the New Order flow included: 23 components, 169 tests, 0 failures (0Afh2000000HO2kCAG). **Not deployed.** |
+| 2026-12-14 | **Deployed to UAT**: `manifest/order-cancellation/package.xml` (0Afh2000000HNY6CAO, 23 components, 169 tests, 0 failures) and the New Order flow (0Afh2000000HNjOCAW). Live in UAT: every payment status creates an Order, Cancelled order status, cancellation period of 7 days (Loyalty General Setting "Default" and the flow Loyalty Transaction: Release Pending Points, both active), Line Items Price and Total Duties. The order batch is still not scheduled and has not been run. |

@@ -11,7 +11,8 @@
  *   impossible bill is rejected with the reason;
  *
  *   after the save: the voucher is marked Redeemed, LoyaltyEngine deducts
- *   the points spent and earns new ones, Last 12 Month Spend and CLV are
+ *   the points spent and earns new ones (held as Pending for the
+ *   cancellation period, then released), Last 12 Month Spend and CLV are
  *   recalculated, and Loyalty Processed At is stamped so the same Order is
  *   never processed twice, however often it is saved again.
  *
@@ -24,6 +25,26 @@
  * Every other save (Draft orders, a partly paid order, activation,
  * fulfilment changes, the stamping update itself) passes through untouched.
  *
+ * Cancellation and refund: the moment an Order's Status becomes Cancelled,
+ * or its Payment Status becomes refunded (the whole payment returned) -
+ * from the Shopify sync, or set by hand on the Order - an Order that earned
+ * has its loyalty reversed in the same transaction: the voucher it redeemed
+ * is made usable again (GiftVoucherRedemption.reopenVouchers), the points
+ * it redeemed are given back and the points it earned, still Pending, are
+ * dropped - points already released after the cancellation period stay
+ * (LoyaltyEngine.reverseCancelled) - and Loyalty Reversed At is stamped so
+ * it happens once - an order refunded and later cancelled is reversed on
+ * the refund only. An Order that never earned has nothing to reverse.
+ * Last 12 Month Spend and CLV count only paid orders that are not
+ * Cancelled, so both leave the order out.
+ *
+ * A cancelled Order is final: Cancelled At is stamped when blank, it cannot
+ * be set back to another status, and it never earns - neither does an Order
+ * that already carries Cancelled At when it is saved as paid (a Shopify
+ * order that arrives paid and cancelled at once), nor one whose loyalty was
+ * reversed. A partly refunded order (partially_refunded) keeps its points:
+ * only its payment status changes.
+ *
  * Runs without sharing because Last_12M_Spend__c and CLV__c are
  * system-maintained figures: the user saving the order may not have edit
  * access to the household's Account, and the tier must still move.
@@ -33,6 +54,15 @@ public without sharing class OrderTriggerHandler {
 
     @TestVisible
     private static final String PAYMENT_STATUS_PAID = 'paid';
+
+    @TestVisible
+    private static final String PAYMENT_STATUS_REFUNDED = 'refunded';
+
+    @TestVisible
+    private static final String STATUS_CANCELLED = 'Cancelled';
+
+    @TestVisible
+    private static final String CANNOT_REOPEN = 'A cancelled Order cannot be set back to another status.';
 
     public static void beforeInsert(List<Order> newOrders) {
 
@@ -44,6 +74,15 @@ public without sharing class OrderTriggerHandler {
     }
 
     public static void beforeUpdate(List<Order> newOrders, Map<Id, Order> oldOrders) {
+
+        for (Order orderRecord : newOrders) {
+            Order old = oldOrders.get(orderRecord.Id);
+            if (old.Status == STATUS_CANCELLED && orderRecord.Status != STATUS_CANCELLED) {
+                orderRecord.Status.addError(CANNOT_REOPEN);
+            } else if (isNewlyCancelled(orderRecord, old) && orderRecord.Cancelled_At__c == null) {
+                orderRecord.Cancelled_At__c = Datetime.now();
+            }
+        }
 
         List<Order> due = dueOnUpdate(newOrders, oldOrders);
 
@@ -59,6 +98,23 @@ public without sharing class OrderTriggerHandler {
     public static void afterUpdate(List<Order> newOrders, Map<Id, Order> oldOrders) {
         List<Order> due = dueOnUpdate(newOrders, oldOrders);
         process(due);
+
+        // An order that has just been cancelled or fully refunded: its
+        // loyalty is reversed (when it earned). A cancelled order also
+        // leaves its household's figures; a refunded one does through the
+        // payment status check below.
+        List<Order> cancelled = new List<Order>();
+        List<Order> undone = new List<Order>();
+        for (Order orderRecord : newOrders) {
+            Order old = oldOrders.get(orderRecord.Id);
+            if (isNewlyCancelled(orderRecord, old)) {
+                cancelled.add(orderRecord);
+                undone.add(orderRecord);
+            } else if (isNewlyRefunded(orderRecord, old)) {
+                undone.add(orderRecord);
+            }
+        }
+        reverse(undone);
 
         // An edit that moves the figures of a sale recalculates them at
         // once, like the old roll-up did. The orders processed above are
@@ -83,8 +139,50 @@ public without sharing class OrderTriggerHandler {
                 accountIds.add(old.AccountId);
             }
         }
+        for (Order orderRecord : cancelled) {
+            accountIds.add(orderRecord.AccountId);
+            accountIds.add(oldOrders.get(orderRecord.Id).AccountId);
+        }
         accountIds.remove(null);
         recalculate(accountIds);
+    }
+
+    private static Boolean isNewlyCancelled(Order orderRecord, Order old) {
+        return orderRecord.Status == STATUS_CANCELLED && old.Status != STATUS_CANCELLED;
+    }
+
+    private static Boolean isNewlyRefunded(Order orderRecord, Order old) {
+        return orderRecord.Payment_Status__c == PAYMENT_STATUS_REFUNDED && old.Payment_Status__c != PAYMENT_STATUS_REFUNDED;
+    }
+
+    /**
+     * Reverses the loyalty of the cancelled or refunded orders that earned
+     * and are not reversed yet: the voucher reopened, points redeemed given
+     * back and Pending points dropped, then Loyalty Reversed At stamped. The stamping update
+     * re-fires this trigger and passes straight through: neither the Status
+     * nor the Payment Status changes.
+     */
+    private static void reverse(List<Order> undone) {
+
+        List<Order> toReverse = new List<Order>();
+        for (Order orderRecord : undone) {
+            if (orderRecord.Loyalty_Processed_At__c != null && orderRecord.Loyalty_Reversed_At__c == null) {
+                toReverse.add(orderRecord);
+            }
+        }
+        if (toReverse.isEmpty()) {
+            return;
+        }
+
+        GiftVoucherRedemption.reopenVouchers(toReverse);
+        LoyaltyEngine.reverseCancelled(toReverse);
+
+        Datetime reversedAt = Datetime.now();
+        List<Order> stamps = new List<Order>();
+        for (Order orderRecord : toReverse) {
+            stamps.add(new Order(Id = orderRecord.Id, Loyalty_Reversed_At__c = reversedAt));
+        }
+        update as system stamps;
     }
 
     /** A deleted sale comes off the figures at once (an Account merge arrives here too). */
@@ -107,7 +205,7 @@ public without sharing class OrderTriggerHandler {
         return accountIds;
     }
 
-    /** The orders inserted already paid, not yet processed. */
+    /** The orders inserted already paid, not yet processed and not cancelled. */
     private static List<Order> dueOnInsert(List<Order> newOrders) {
 
         List<Order> due = new List<Order>();
@@ -115,6 +213,8 @@ public without sharing class OrderTriggerHandler {
         for (Order orderRecord : newOrders) {
 
             if (orderRecord.Payment_Status__c == PAYMENT_STATUS_PAID
+                && orderRecord.Status != STATUS_CANCELLED
+                && orderRecord.Cancelled_At__c == null
                 && orderRecord.Loyalty_Processed_At__c == null) {
 
                 due.add(orderRecord);
@@ -124,7 +224,7 @@ public without sharing class OrderTriggerHandler {
         return due;
     }
 
-    /** The orders that have just become paid, not yet processed. */
+    /** The orders that have just become paid, not yet processed and not cancelled. */
     private static List<Order> dueOnUpdate(List<Order> newOrders, Map<Id, Order> oldOrders) {
 
         List<Order> due = new List<Order>();
@@ -133,6 +233,8 @@ public without sharing class OrderTriggerHandler {
 
             if (orderRecord.Payment_Status__c == PAYMENT_STATUS_PAID
                 && oldOrders.get(orderRecord.Id).Payment_Status__c != PAYMENT_STATUS_PAID
+                && orderRecord.Status != STATUS_CANCELLED
+                && orderRecord.Cancelled_At__c == null
                 && orderRecord.Loyalty_Processed_At__c == null) {
 
                 due.add(orderRecord);
@@ -239,6 +341,7 @@ public without sharing class OrderTriggerHandler {
             FROM Order
             WHERE AccountId IN :accountIds
               AND Payment_Status__c = :PAYMENT_STATUS_PAID
+              AND Status != :STATUS_CANCELLED
               AND Purchase_Date__c >= :windowStart
               AND Purchase_Date__c < :windowEndExclusive
             WITH SYSTEM_MODE
@@ -254,6 +357,7 @@ public without sharing class OrderTriggerHandler {
             FROM Order
             WHERE AccountId IN :accountIds
               AND Payment_Status__c = :PAYMENT_STATUS_PAID
+              AND Status != :STATUS_CANCELLED
             WITH SYSTEM_MODE
             GROUP BY AccountId
         ]) {

@@ -39,6 +39,10 @@
             </layoutItems>
             <layoutItems>
                 <behavior>Readonly</behavior>
+                <field>Pending_Points__c</field>
+            </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
                 <field>Total_Points_Expired__c</field>
             </layoutItems>
             <layoutItems>

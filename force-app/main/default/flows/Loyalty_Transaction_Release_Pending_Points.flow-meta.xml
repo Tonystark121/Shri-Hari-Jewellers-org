@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Flow xmlns="http://soap.sforce.com/2006/04/metadata">
+    <actionCalls>
+        <description>LoyaltyEngine releases the row: it becomes an Active lot and its points join the balance - or it is Cancelled when its order was cancelled or fully refunded in the meantime. Nothing is allotted: only the row to release is passed.</description>
+        <name>Release_Pending_Points</name>
+        <label>Release Pending Points</label>
+        <locationX>308</locationX>
+        <locationY>276</locationY>
+        <actionName>LoyaltyEngine</actionName>
+        <actionType>apex</actionType>
+        <flowTransactionModel>CurrentTransaction</flowTransactionModel>
+        <inputParameters>
+            <name>releaseLedgerId</name>
+            <value>
+                <elementReference>$Record.Id</elementReference>
+            </value>
+        </inputParameters>
+        <nameSegment>LoyaltyEngine</nameSegment>
+    </actionCalls>
+    <apiVersion>62.0</apiVersion>
+    <areMetricsLoggedToDataCloud>false</areMetricsLoggedToDataCloud>
+    <description>Points earned on a paid order are saved as a Pending Loyalty Transaction and held for the cancellation period. 7 days after the row was created (the day the order became paid) this flow has LoyaltyEngine release it into the balance. A row that is no longer Pending by then (its order was cancelled or fully refunded) is not released. The 7 days here must be kept equal to Cancellation Period Days on Loyalty General Setting &quot;Default&quot;: change both together.</description>
+    <environments>Default</environments>
+    <interviewLabel>Loyalty Transaction: Release Pending Points {!$Flow.CurrentDateTime}</interviewLabel>
+    <label>Loyalty Transaction: Release Pending Points</label>
+    <processMetadataValues>
+        <name>BuilderType</name>
+        <value>
+            <stringValue>LightningFlowBuilder</stringValue>
+        </value>
+    </processMetadataValues>
+    <processMetadataValues>
+        <name>CanvasMode</name>
+        <value>
+            <stringValue>AUTO_LAYOUT_CANVAS</stringValue>
+        </value>
+    </processMetadataValues>
+    <processMetadataValues>
+        <name>OriginBuilderType</name>
+        <value>
+            <stringValue>LightningFlowBuilder</stringValue>
+        </value>
+    </processMetadataValues>
+    <processType>AutoLaunchedFlow</processType>
+    <start>
+        <locationX>50</locationX>
+        <locationY>0</locationY>
+        <filterLogic>and</filterLogic>
+        <filters>
+            <field>Status__c</field>
+            <operator>EqualTo</operator>
+            <value>
+                <stringValue>Pending</stringValue>
+            </value>
+        </filters>
+        <filters>
+            <field>Transaction_Type__c</field>
+            <operator>EqualTo</operator>
+            <value>
+                <stringValue>Earn</stringValue>
+            </value>
+        </filters>
+        <object>Loyalty_Transaction__c</object>
+        <recordTriggerType>Create</recordTriggerType>
+        <scheduledPaths>
+            <name>After_Cancellation_Period</name>
+            <connector>
+                <targetReference>Release_Pending_Points</targetReference>
+            </connector>
+            <label>After Cancellation Period</label>
+            <offsetNumber>7</offsetNumber>
+            <offsetUnit>Days</offsetUnit>
+            <recordField>CreatedDate</recordField>
+            <timeSource>RecordField</timeSource>
+        </scheduledPaths>
+        <triggerType>RecordAfterSave</triggerType>
+    </start>
+    <status>Active</status>
+</Flow>

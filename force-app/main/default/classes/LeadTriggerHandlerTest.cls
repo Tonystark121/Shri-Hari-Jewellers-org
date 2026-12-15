@@ -1617,6 +1617,44 @@ private class LeadTriggerHandlerTest {
     }
 
     @IsTest
+    static void directInsertNeedsAnAgentNameForFieldSales() {
+        Lead noAgent = directLead('Noagent', '9830033901');
+        noAgent.LeadSource = 'Field Sales';
+        Assert.areEqual(LeadTriggerHandler.AGENT_NAME_REQUIRED, directInsert(noAgent));
+
+        Lead spacesOnly = directLead('Spacesonly', '9830033902');
+        spacesOnly.LeadSource = 'Field Sales';
+        spacesOnly.Agent_Name__c = '   ';
+        Assert.areEqual(LeadTriggerHandler.AGENT_NAME_REQUIRED, directInsert(spacesOnly));
+
+        Lead lowered = directLead('Loweredsource', '9830033903');
+        lowered.LeadSource = 'field sales';
+        Assert.areEqual(LeadTriggerHandler.AGENT_NAME_REQUIRED, directInsert(lowered), 'Lead Source in another case too');
+
+        Lead withAgent = directLead('Withagent', '9830033904');
+        withAgent.LeadSource = 'field sales';
+        withAgent.Agent_Name__c = 'Ravi Kumar';
+        Assert.isNull(directInsert(withAgent));
+        Lead saved = [SELECT LeadSource, Agent_Name__c FROM Lead WHERE Id = :withAgent.Id];
+        Assert.isTrue(saved.LeadSource.equals('Field Sales'), saved.LeadSource);
+        Assert.areEqual('Ravi Kumar', saved.Agent_Name__c, 'Agent Name kept for Field Sales');
+    }
+
+    @IsTest
+    static void directInsertClearsTheAgentNameForOtherLeadSources() {
+        Lead otherSource = directLead('Othersource', '9830033905');
+        otherSource.LeadSource = 'Shopify';
+        otherSource.Agent_Name__c = 'Ravi Kumar';
+        Assert.isNull(directInsert(otherSource));
+        Assert.isNull([SELECT Agent_Name__c FROM Lead WHERE Id = :otherSource.Id].Agent_Name__c, 'Cleared for Shopify');
+
+        Lead noSource = directLead('Nosource', '9830033906');
+        noSource.Agent_Name__c = 'Ravi Kumar';
+        Assert.isNull(directInsert(noSource));
+        Assert.isNull([SELECT Agent_Name__c FROM Lead WHERE Id = :noSource.Id].Agent_Name__c, 'Cleared without a Lead Source');
+    }
+
+    @IsTest
     static void directInsertWithTypedCompanyIsB2b() {
         Lead typed = directLead('Typed', '9830033013');
         typed.Company = 'Typed Traders';

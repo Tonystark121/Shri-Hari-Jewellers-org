@@ -82,9 +82,11 @@ private class ShopifyOrderSyncBatchTest {
             Created_At__c = Datetime.newInstanceGmt(2026, 11, 1, 5, 0, 0),
             Confirmation_Number__c = 'CONF-' + counter,
             Total_Price__c = totalPaise,
+            Line_Items_Subtotal_Price__c = totalPaise + 1250000,
             Subtotal_Price__c = totalPaise,
             Tax_Price__c = 277380,
             Shipping_Price__c = 0,
+            Total_Duties__c = 12550,
             Total_Discounts__c = 1250000,
             Customer__c = JSON.serialize(new Map<String, Object>{
                 'id' => 7001, 'email' => 'ananya.sharma@example.com', 'phone' => '+919830012345',
@@ -136,6 +138,7 @@ private class ShopifyOrderSyncBatchTest {
                    OrderReferenceNumber, Confirmation_Number__c, EffectiveDate, Purchase_Date__c,
                    Shopify_Order_Id__c, Shopify_Updated_At__c, Bill_Amount__c, Net_Amount__c, Subtotal_Price__c,
                    Tax_Price__c, Shipping_Price__c, Total_Discounts__c, Discount_Codes__c, Payment_Gateway__c,
+                   Line_Items_Subtotal_Price__c, Total_Duties__c,
                    Loyalty_Processed_At__c, BillingCity, BillingPostalCode, ShippingCity, Pricebook2Id, TotalAmount
             FROM Order WHERE Id = :orderId WITH SYSTEM_MODE
         ];
@@ -197,6 +200,8 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(115875.00, saved.Subtotal_Price__c);
         Assert.areEqual(2773.80, saved.Tax_Price__c);
         Assert.areEqual(0.00, saved.Shipping_Price__c);
+        Assert.areEqual(128375.00, saved.Line_Items_Subtotal_Price__c, 'The products, before the order discount');
+        Assert.areEqual(125.50, saved.Total_Duties__c, '12550 paise');
         Assert.areEqual(12500.00, saved.Total_Discounts__c);
         Assert.areEqual('DIWALI10', saved.Discount_Codes__c, 'Only the discount codes, not automatic discounts');
         Assert.areEqual('Razorpay', saved.Payment_Gateway__c);
@@ -287,39 +292,145 @@ private class ShopifyOrderSyncBatchTest {
     }
 
     // =====================================================================
-    // What is not a sale is Skipped
+    // Every payment status is an Order (A31)
     // =====================================================================
 
-    /** O-01 and O-06: refunded, partly refunded or cancelled: Skipped, nothing created (refunds are a later phase). */
+    /**
+     * A31: whatever payment status Shopify sends, the order becomes an
+     * Order carrying that status, on its customer, with its products. Only
+     * the paid one is Activated and earns; the others wait in Draft. No
+     * Lead and no enquiry Case is raised.
+     */
     @IsTest
-    static void recordsThatAreNotASaleAreSkipped() {
+    static void everyPaymentStatusBecomesAnOrder() {
         makeCustomer();
         product('45001', 'OSB-SKU-1', 999);
-        List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) };
-        Staging_Order__c refunded = send(stage('6011', 'refunded', 100000, lines, null));
-        Staging_Order__c partlyRefunded = send(stage('6013', 'partially_refunded', 100000, lines, null));
-        Staging_Order__c cancelled = stage('6012', 'paid', 100000, lines, null);
-        cancelled.Cancelled__c = true;
-        send(cancelled);
-        // Cancelled before it was paid: not even a follow-up.
-        Staging_Order__c cancelledPending = stage('6014', 'pending', 100000, lines, null);
-        cancelledPending.Cancelled__c = true;
-        send(cancelledPending);
+        List<String> statuses = new List<String>(ShopifyOrderSyncBatch.PAYMENT_STATUSES);
+        Assert.areEqual(9, statuses.size(), 'The nine statuses Shopify sends');
+        Map<String, Staging_Order__c> rowByStatus = new Map<String, Staging_Order__c>();
+        for (Integer i = 0; i < statuses.size(); i++) {
+            rowByStatus.put(statuses[i], send(stage('60' + (10 + i), statuses[i], 100000,
+                new List<Map<String, Object>>{ line('90' + (10 + i), '45001', null, 1, 100000) }, null)));
+        }
 
         Test.startTest();
         process();
         Test.stopTest();
 
-        for (Staging_Order__c row : new List<Staging_Order__c>{ refunded, partlyRefunded, cancelled, cancelledPending }) {
-            Staging_Order__c done = result(row.Id);
-            Assert.areEqual('Skipped', done.Processing_Status__c);
-            Assert.isNull(done.Processing_Error__c, 'A skip is not an error');
-            Assert.isNotNull(done.Processed_At__c, 'But it is stamped');
-            Assert.isNull(done.Order__c);
+        for (String status : statuses) {
+            Staging_Order__c done = result(rowByStatus.get(status).Id);
+            Assert.areEqual('Processed', done.Processing_Status__c, status + ': ' + done.Processing_Error__c);
+            Assert.isNull(done.Lead__c, 'No Lead from an order');
+            Assert.isNull(done.Case__c, 'No enquiry from an order');
+            Order saved = orderOf(rowByStatus.get(status).Id);
+            Assert.areEqual(status, saved.Payment_Status__c, 'The status as it came');
+            Assert.areEqual(customer.Id, saved.AccountId, status + ': on its customer');
+            Assert.areEqual(person.Id, saved.BillToContactId);
+            Assert.areEqual(1, itemsOf(saved.Id).size(), status + ': with its product');
+            Assert.areEqual(status == 'paid' ? 'Activated' : 'Draft', saved.Status, status);
+            Assert.areEqual(status == 'paid', saved.Loyalty_Processed_At__c != null, status + ': only paid earns');
         }
-        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'Nothing created');
-        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'No follow-up either');
-        Assert.areEqual(0, [SELECT COUNT() FROM Case WITH SYSTEM_MODE], 'No enquiry either');
+        Assert.areEqual(9, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'One Order per Shopify order');
+        Assert.areEqual(20, balance(), 'Only the paid 1,000 earned, at Silver 2%');
+        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'No follow-up Lead');
+        Assert.areEqual(0, [SELECT COUNT() FROM Case WITH SYSTEM_MODE], 'No enquiry Case');
+        Account figures = [SELECT Last_12M_Spend__c, CLV__c FROM Account WHERE Id = :customer.Id WITH SYSTEM_MODE];
+        Assert.areEqual(1000, figures.CLV__c, 'Only the paid order counts');
+    }
+
+    /** A31: an unpaid order from someone new creates the customer, Account and Contact, and the Order lands on them. */
+    @IsTest
+    static void anUnpaidOrderFromANewPersonCreatesTheCustomer() {
+        update new Pricebook2(Id = Test.getStandardPricebookId(), IsActive = true);
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c row = stage('6030', 'pending', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
+        row.Customer__c = JSON.serialize(new Map<String, Object>{
+            'id' => 7002, 'email' => 'rohan.mehta@example.com', 'phone' => '+919830098765',
+            'first_name' => 'Rohan', 'last_name' => 'Mehta'
+        });
+        send(row);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Order saved = orderOf(row.Id);
+        Assert.areEqual('pending', saved.Payment_Status__c);
+        Assert.areEqual('Draft', saved.Status);
+        Contact created = [SELECT Id, AccountId, Shopify_Customer_Id__c FROM Contact WHERE Email = 'rohan.mehta@example.com' WITH SYSTEM_MODE];
+        Assert.areEqual('7002', created.Shopify_Customer_Id__c, 'The customer was created from the order');
+        Assert.areEqual(created.AccountId, saved.AccountId, 'And the Order is tagged to it');
+        Assert.areEqual(created.Id, saved.BillToContactId);
+        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'No Lead');
+        Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE], 'Nothing earned');
+    }
+
+    /** A31: a pending order that becomes paid is the same Order, now Activated - and that is when it earns. */
+    @IsTest
+    static void aPendingOrderIsActivatedAndEarnsWhenPaid() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) };
+        Staging_Order__c pending = send(stage('6031', 'pending', 5000000, lines, '2026-11-18T05:00:00Z'));
+        process();
+        Order waiting = orderOf(pending.Id);
+        Assert.areEqual('Draft', waiting.Status);
+        Assert.isNull(waiting.Loyalty_Processed_At__c);
+
+        Test.startTest();
+        Staging_Order__c paid = send(stage('6031', 'paid', 5000000, lines, '2026-11-19T05:00:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual(waiting.Id, result(paid.Id).Order__c, 'The same Order');
+        Order settled = orderOf(paid.Id);
+        Assert.areEqual('paid', settled.Payment_Status__c);
+        Assert.areEqual('Activated', settled.Status);
+        Assert.areEqual(1000, balance(), '50,000 at Silver 2%, earned on the paid push');
+        Assert.areEqual(1, [SELECT COUNT() FROM Order WITH SYSTEM_MODE]);
+    }
+
+    /** A31: a status that changes without the order being paid or cancelled only moves the payment status; the Order stays in Draft. */
+    @IsTest
+    static void anUnpaidStatusChangeKeepsTheOrderInDraft() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) };
+        Staging_Order__c pending = send(stage('6032', 'pending', 5000000, lines, '2026-11-18T05:00:00Z'));
+        process();
+
+        Test.startTest();
+        Staging_Order__c expired = send(stage('6032', 'expired', 5000000, lines, '2026-11-19T05:00:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(expired.Id).Processing_Status__c, 'Error: ' + result(expired.Id).Processing_Error__c);
+        Order saved = orderOf(expired.Id);
+        Assert.areEqual(result(pending.Id).Order__c, saved.Id, 'The same Order');
+        Assert.areEqual('expired', saved.Payment_Status__c);
+        Assert.areEqual('Draft', saved.Status);
+        Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE]);
+    }
+
+    /** A record without a payment status cannot be an Order: Failed, with the reason. */
+    @IsTest
+    static void anOrderWithoutAPaymentStatusFails() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c row = send(stage('6033', null, 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Failed', done.Processing_Status__c);
+        Assert.isTrue(done.Processing_Error__c.contains('no payment status'), done.Processing_Error__c);
+        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE]);
     }
 
     /** S8 refined: of several records of one order in a run, only the newest counts. */
@@ -344,9 +455,9 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(1200, balance(), 'Points earned once, on the newest figures');
     }
 
-    /** When the newest record of an order is not a sale, the older ones do not sneak in. */
+    /** The newest record of an order decides what the Order is: a paid record superseded by a refund never earns. */
     @IsTest
-    static void anOrderWhoseNewestRecordIsNotASaleIsNotCreated() {
+    static void theNewestRecordDecidesWhatTheOrderIs() {
         makeCustomer();
         product('45001', 'OSB-SKU-1', 999);
         List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) };
@@ -358,8 +469,11 @@ private class ShopifyOrderSyncBatchTest {
         Test.stopTest();
 
         Assert.areEqual('Skipped', result(paid.Id).Processing_Status__c, 'Superseded by the refund');
-        Assert.areEqual('Skipped', result(refunded.Id).Processing_Status__c, 'Refunds are a later phase');
-        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'No Order for a refunded sale');
+        Assert.areEqual('Processed', result(refunded.Id).Processing_Status__c, 'Error: ' + result(refunded.Id).Processing_Error__c);
+        Order saved = orderOf(refunded.Id);
+        Assert.areEqual('refunded', saved.Payment_Status__c);
+        Assert.areEqual('Draft', saved.Status, 'Never seen as paid, so never Activated');
+        Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE], 'And it never earned');
     }
 
     /** S9: a record older than what the Order already carries is Skipped; the same version too. */
@@ -658,187 +772,347 @@ private class ShopifyOrderSyncBatchTest {
     }
 
     // =====================================================================
-    // Started but not paid (B10): a Lead or an enquiry Case
+    // Cancelled in Shopify (A26)
     // =====================================================================
 
-    /** B10: a pending order from a new person becomes a Lead with the order on it. */
-    @IsTest
-    static void aPendingOrderFromANewPersonBecomesALead() {
-        Staging_Order__c row = stage('6100', 'pending', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
-        row.Customer__c = JSON.serialize(new Map<String, Object>{
-            'id' => 7002, 'email' => 'rohan.mehta@example.com', 'phone' => '+919830098765',
-            'first_name' => 'Rohan', 'last_name' => 'Mehta'
-        });
-        send(row);
+    /** The order as Shopify sends it once cancelled. */
+    private static Staging_Order__c cancelledVersion(String shopifyOrderId, String financialStatus, String updatedAt) {
+        Staging_Order__c row = stage(shopifyOrderId, financialStatus, 5000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) }, updatedAt);
+        row.Cancelled__c = true;
+        row.Cancelled_At__c = Datetime.newInstanceGmt(2026, 11, 20, 9, 30, 0);
+        row.Cancel_Reason__c = 'customer';
+        return row;
+    }
 
-        Test.startTest();
-        process();
-        Test.stopTest();
-
-        Staging_Order__c done = result(row.Id);
-        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
-        Assert.isNotNull(done.Lead__c, 'The Lead is on the staging record');
-        Assert.isNull(done.Order__c, 'Not a sale');
-        Assert.isNull(done.Case__c);
-
-        Lead saved = [
-            SELECT FirstName, LastName, Phone, Email, LeadSource, Status, Description, City
-            FROM Lead WHERE Id = :done.Lead__c WITH SYSTEM_MODE
+    private static Order cancellationOf(Id orderId) {
+        return [
+            SELECT Status, Payment_Status__c, Cancelled_At__c, Cancel_Reason__c, Loyalty_Reversed_At__c, Bill_Amount__c
+            FROM Order WHERE Id = :orderId WITH SYSTEM_MODE
         ];
-        Assert.areEqual('Rohan', saved.FirstName);
-        Assert.areEqual('Mehta', saved.LastName);
-        Assert.areEqual('+919830098765', saved.Phone);
-        Assert.areEqual('rohan.mehta@example.com', saved.Email);
-        Assert.areEqual('Shopify', saved.LeadSource);
-        Assert.areEqual('New', saved.Status);
-        Assert.isTrue(saved.Description.contains('pending'), saved.Description);
-        Assert.isTrue(saved.Description.contains('Gold Chain'), saved.Description);
-        Assert.areEqual('Kolkata', saved.City, 'The billing address');
-
-        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'No Order');
-        Assert.areEqual(0, [SELECT COUNT() FROM Account WITH SYSTEM_MODE], 'No customer either - the Lead carries the interest');
-        Assert.areEqual(0, [SELECT COUNT() FROM Case WITH SYSTEM_MODE]);
     }
 
-    /** B10: a pending order from an existing customer becomes an enquiry Case, as on the New Lead screen. */
-    @IsTest
-    static void aPendingOrderFromACustomerBecomesAnEnquiry() {
-        makeCustomer();
-        Staging_Order__c row = send(stage('6101', 'pending', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null));
-
-        Test.startTest();
-        process();
-        Test.stopTest();
-
-        Staging_Order__c done = result(row.Id);
-        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
-        Assert.isNotNull(done.Case__c, 'The enquiry is on the staging record');
-        Assert.isNull(done.Lead__c);
-        Assert.isNull(done.Order__c);
-
-        Case enquiry = [
-            SELECT AccountId, ContactId, Subject, Type, Status, Description, Lead_Source__c
-            FROM Case WHERE Id = :done.Case__c WITH SYSTEM_MODE
+    /** The Pending Earn row of the order: the points it holds for the cancellation period. */
+    private static Loyalty_Transaction__c earnRowOf(Id orderId) {
+        return [
+            SELECT Status__c, Points_Earned__c, Reason__c FROM Loyalty_Transaction__c
+            WHERE Order__c = :orderId AND Transaction_Type__c = 'Earn' WITH SYSTEM_MODE
         ];
-        Assert.areEqual(customer.Id, enquiry.AccountId);
-        Assert.areEqual(person.Id, enquiry.ContactId);
-        Assert.areEqual('Enquiry from Ananya Sharma', enquiry.Subject);
-        Assert.areEqual('Service Enquiry', enquiry.Type);
-        Assert.areEqual('Shopify', enquiry.Lead_Source__c);
-        Assert.isTrue(enquiry.Description.contains('pending'), enquiry.Description);
-
-        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'A customer gets an enquiry, not a Lead');
-        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE]);
     }
 
-    /** B10: an open Lead with the person's phone already asks for the follow-up - nothing more is created. */
+    /**
+     * A26, A35: a paid order cancelled in Shopify inside the cancellation
+     * period is Cancelled; its points, still Pending, are never released,
+     * and spend and CLV leave it out. Nothing was ever in the balance.
+     */
     @IsTest
-    static void anOpenLeadIsNotDuplicated() {
-        insert new Lead(FirstName = 'Rohan', LastName = 'Mehta', Phone = '+919830098765', Status = 'New');
-        Staging_Order__c row = stage('6102', 'unpaid', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
-        row.Customer__c = JSON.serialize(new Map<String, Object>{
-            'id' => 7002, 'phone' => '+919830098765', 'first_name' => 'Rohan', 'last_name' => 'Mehta'
-        });
-        send(row);
-
-        Test.startTest();
-        process();
-        Test.stopTest();
-
-        Staging_Order__c done = result(row.Id);
-        Assert.areEqual('Skipped', done.Processing_Status__c);
-        Assert.isNull(done.Lead__c, 'Nothing new created');
-        Assert.areEqual(1, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'Still the one open Lead');
-    }
-
-    /** B10: one follow-up per Shopify order - a later record of the same unpaid order is Skipped. */
-    @IsTest
-    static void theInterestIsRecordedOncePerOrder() {
-        makeCustomer();
-        Staging_Order__c first = send(stage('6103', 'pending', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, '2026-11-18T05:00:00Z'));
-        process();
-        Assert.isNotNull(result(first.Id).Case__c, 'The first record raised the enquiry');
-
-        Test.startTest();
-        Staging_Order__c again = send(stage('6103', 'pending', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, '2026-11-18T07:00:00Z'));
-        process();
-        Test.stopTest();
-
-        Assert.areEqual('Skipped', result(again.Id).Processing_Status__c, 'Already followed up');
-        Assert.isNull(result(again.Id).Case__c);
-        Assert.areEqual(1, [SELECT COUNT() FROM Case WITH SYSTEM_MODE], 'One enquiry for the one order');
-    }
-
-    /** B10: once the Order exists, an unpaid record of it raises nothing - the sale already happened. */
-    @IsTest
-    static void aPendingRecordForAnExistingOrderIsSkipped() {
+    static void aPaidOrderCancelledInsideThePeriodNeverReleasesItsPoints() {
+        LoyaltyEngine.cancellationPeriodForTest = 7;
         makeCustomer();
         product('45001', 'OSB-SKU-1', 999);
-        send(stage('6104', 'paid', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, '2026-11-18T05:00:00Z'));
+        Staging_Order__c sale = send(stage('6200', 'paid', 5000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) }, '2026-11-18T05:00:00Z'));
         process();
+        Id orderId = result(sale.Id).Order__c;
+        Assert.areEqual('Pending', earnRowOf(orderId).Status__c, '50,000 at Silver 2%: 1,000 points held');
+        Assert.areEqual(0, balance(), 'Not in the balance during the period');
 
         Test.startTest();
-        Staging_Order__c pending = send(stage('6104', 'pending', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, '2026-11-18T07:00:00Z'));
+        Staging_Order__c cancelled = send(cancelledVersion('6200', 'refunded', '2026-11-20T09:30:00Z'));
         process();
         Test.stopTest();
 
-        Assert.areEqual('Skipped', result(pending.Id).Processing_Status__c);
-        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE]);
-        Assert.areEqual(0, [SELECT COUNT() FROM Case WITH SYSTEM_MODE]);
-        Assert.areEqual('paid', [SELECT Payment_Status__c FROM Order WITH SYSTEM_MODE].Payment_Status__c, 'The Order is untouched');
+        Staging_Order__c done = result(cancelled.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.isNull(done.Processing_Error__c, 'Nothing to report: no points were kept');
+        Assert.areEqual(orderId, done.Order__c, 'The same Order');
+
+        Order saved = cancellationOf(orderId);
+        Assert.areEqual('Cancelled', saved.Status);
+        Assert.areEqual(Datetime.newInstanceGmt(2026, 11, 20, 9, 30, 0), saved.Cancelled_At__c, 'Shopify\'s cancelled_at');
+        Assert.areEqual('customer', saved.Cancel_Reason__c, 'Shopify\'s cancel_reason');
+        Assert.areEqual('refunded', saved.Payment_Status__c, 'The payment status sent');
+        Assert.areEqual(50000.00, saved.Bill_Amount__c, 'The bill itself is kept as it was');
+        Assert.isNotNull(saved.Loyalty_Reversed_At__c, 'Handled by the trigger');
+        Loyalty_Transaction__c row = earnRowOf(orderId);
+        Assert.areEqual('Cancelled', row.Status__c, 'Never released');
+        Assert.isTrue(row.Reason__c.contains('its 1000 points were never released'), row.Reason__c);
+        Assert.areEqual(0, balance());
+        Account figures = [SELECT Last_12M_Spend__c, CLV__c FROM Account WHERE Id = :customer.Id WITH SYSTEM_MODE];
+        Assert.areEqual(0, figures.Last_12M_Spend__c, 'Spend leaves it out');
+        Assert.areEqual(0, figures.CLV__c, 'CLV leaves it out');
     }
 
-    /** B10: every unpaid status raises the follow-up - pending, authorized, unpaid, expired and voided. */
+    /**
+     * A35: a cancellation that arrives after the cancellation period finds
+     * the points already released. The Order is Cancelled, the points stay
+     * with the customer, and the staging record - still Processed - says so
+     * in Processing Error.
+     */
     @IsTest
-    static void everyUnpaidStatusRaisesTheFollowUp() {
-        List<String> statuses = new List<String>{ 'pending', 'authorized', 'unpaid', 'expired', 'voided' };
-        List<Staging_Order__c> rows = new List<Staging_Order__c>();
-        for (Integer i = 0; i < statuses.size(); i++) {
-            Staging_Order__c row = stage('61' + (10 + i), statuses[i], 100000,
-                new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
-            row.Customer__c = JSON.serialize(new Map<String, Object>{
-                'id' => 7100 + i, 'phone' => '+9198300111' + (10 + i),
-                'first_name' => 'Person', 'last_name' => 'Number' + i
-            });
-            rows.add(send(row));
-        }
+    static void aCancellationAfterThePeriodKeepsThePointsAndSaysSo() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c sale = send(stage('6208', 'paid', 5000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) }, '2026-11-18T05:00:00Z'));
+        process();
+        Id orderId = result(sale.Id).Order__c;
+        Assert.areEqual(1000, balance(), 'Released: in the balance');
+        Assert.isNull(result(sale.Id).Processing_Error__c);
+
+        Test.startTest();
+        Staging_Order__c cancelled = send(cancelledVersion('6208', 'refunded', '2026-11-30T09:30:00Z'));
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(cancelled.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Not a failure');
+        Assert.isTrue(done.Processing_Error__c.contains('cancelled after the cancellation period had passed'), done.Processing_Error__c);
+        Assert.isTrue(done.Processing_Error__c.contains('The 1000 loyalty points'), done.Processing_Error__c);
+        Assert.isTrue(done.Processing_Error__c.contains('NOT rolled back'), done.Processing_Error__c);
+        Assert.areEqual('Cancelled', cancellationOf(orderId).Status);
+        Assert.areEqual('Active', earnRowOf(orderId).Status__c, 'Left as it was');
+        Assert.areEqual(1000, balance(), 'The points stay with the customer');
+        Account figures = [SELECT Last_12M_Spend__c, CLV__c FROM Account WHERE Id = :customer.Id WITH SYSTEM_MODE];
+        Assert.areEqual(0, figures.Last_12M_Spend__c, 'Spend still leaves it out');
+    }
+
+    /** A26: a cancelled advance (Draft, never earned) is Cancelled; nothing to reverse. */
+    @IsTest
+    static void aCancelledAdvanceIsCancelled() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c advance = send(stage('6201', 'partially_paid', 5000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) }, '2026-11-18T05:00:00Z'));
+        process();
+
+        Test.startTest();
+        Staging_Order__c cancelled = send(cancelledVersion('6201', 'partially_refunded', '2026-11-20T09:30:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(cancelled.Id).Processing_Status__c, 'Error: ' + result(cancelled.Id).Processing_Error__c);
+        Order saved = cancellationOf(result(advance.Id).Order__c);
+        Assert.areEqual('Cancelled', saved.Status, 'From Draft straight to Cancelled');
+        Assert.isNull(saved.Loyalty_Reversed_At__c, 'It never earned, nothing to reverse');
+        Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE]);
+    }
+
+    /** A26: a cancellation is final - later records of the order are Skipped, whatever they say. */
+    @IsTest
+    static void aCancelledOrderIsFinal() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c sale = send(stage('6202', 'paid', 5000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) }, '2026-11-18T05:00:00Z'));
+        process();
+        send(cancelledVersion('6202', 'refunded', '2026-11-20T09:30:00Z'));
+        process();
+
+        Test.startTest();
+        Staging_Order__c paidAgain = send(stage('6202', 'paid', 9000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 9000000) }, '2026-11-21T05:00:00Z'));
+        process();
+        Staging_Order__c cancelledAgain = send(cancelledVersion('6202', 'refunded', '2026-11-22T05:00:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Skipped', result(paidAgain.Id).Processing_Status__c, 'A cancelled order is not revived');
+        Assert.areEqual('Skipped', result(cancelledAgain.Id).Processing_Status__c, 'Cancelled once only');
+        Order saved = cancellationOf(result(sale.Id).Order__c);
+        Assert.areEqual('Cancelled', saved.Status);
+        Assert.areEqual(50000.00, saved.Bill_Amount__c, 'Untouched by the later record');
+        Assert.areEqual(1, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE], 'No ledger row added by the later records');
+    }
+
+    /** S9: a cancellation older than what the Order already carries is Skipped. */
+    @IsTest
+    static void anOlderCancellationIsSkipped() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c sale = send(stage('6203', 'paid', 5000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) }, '2026-11-18T05:00:00Z'));
+        process();
+
+        Test.startTest();
+        Staging_Order__c late = send(cancelledVersion('6203', 'refunded', '2026-11-17T05:00:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Skipped', result(late.Id).Processing_Status__c);
+        Assert.areEqual('Activated', cancellationOf(result(sale.Id).Order__c).Status, 'Not cancelled by an older version');
+    }
+
+    /**
+     * A32: an order cancelled before it ever reached Salesforce is kept as
+     * a Cancelled Order on its customer, with its products. Paid and
+     * cancelled at once, it does not earn points only to lose them again.
+     */
+    @IsTest
+    static void anOrderThatArrivesCancelledIsCreatedCancelled() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c paidCancelled = send(cancelledVersion('6204', 'paid', '2026-11-20T09:30:00Z'));
+        // A second order: its own line id, as every Shopify line has.
+        Staging_Order__c voided = cancelledVersion('6205', 'voided', '2026-11-20T09:30:00Z');
+        voided.Line_Items__c = JSON.serialize(new List<Map<String, Object>>{ line('9002', '45001', null, 1, 5000000) });
+        send(voided);
 
         Test.startTest();
         process();
         Test.stopTest();
 
-        for (Staging_Order__c row : rows) {
+        for (Staging_Order__c row : new List<Staging_Order__c>{ paidCancelled, voided }) {
             Staging_Order__c done = result(row.Id);
             Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
-            Assert.isNotNull(done.Lead__c, 'A Lead per order');
+            Order saved = cancellationOf(done.Order__c);
+            Assert.areEqual('Cancelled', saved.Status);
+            Assert.areEqual(row.Financial_Status__c, saved.Payment_Status__c, 'The payment status as it came');
+            Assert.areEqual(Datetime.newInstanceGmt(2026, 11, 20, 9, 30, 0), saved.Cancelled_At__c, 'Shopify\'s cancelled_at');
+            Assert.areEqual('customer', saved.Cancel_Reason__c);
+            Assert.isNull(saved.Loyalty_Reversed_At__c, 'It never earned, nothing to reverse');
+            Assert.areEqual(customer.Id, orderOf(row.Id).AccountId, 'On its customer, for the history');
+            Assert.areEqual(1, itemsOf(done.Order__c).size(), 'With its product');
         }
-        Assert.areEqual(5, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'Five people, five Leads');
-        Assert.areEqual(0, [SELECT COUNT() FROM Order WITH SYSTEM_MODE]);
+        Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE], 'No points earned, none taken back');
+        Account figures = [SELECT Last_12M_Spend__c, CLV__c FROM Account WHERE Id = :customer.Id WITH SYSTEM_MODE];
+        Assert.isTrue(figures.Last_12M_Spend__c == null || figures.Last_12M_Spend__c == 0, 'Never counted as spend');
+        Assert.isTrue(figures.CLV__c == null || figures.CLV__c == 0, 'Nor as CLV');
     }
 
-    /** B10: an unpaid order with no phone and no email cannot be followed up - Failed, with the reason. */
+    /** A26: a pending order (Draft, never paid) that is voided and cancelled is Cancelled; nothing to reverse. */
     @IsTest
-    static void anUnpaidOrderWithNoContactDetailsFails() {
-        Staging_Order__c row = stage('6120', 'pending', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 100000) }, null);
-        row.Customer__c = JSON.serialize(new Map<String, Object>{ 'id' => 7003 });
-        send(row);
+    static void aPendingOrderCancelledIsCancelled() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c pending = send(stage('6206', 'pending', 5000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) }, '2026-11-18T05:00:00Z'));
+        process();
 
         Test.startTest();
+        Staging_Order__c cancelled = send(cancelledVersion('6206', 'voided', '2026-11-20T09:30:00Z'));
         process();
         Test.stopTest();
 
-        Staging_Order__c done = result(row.Id);
-        Assert.areEqual('Failed', done.Processing_Status__c);
-        Assert.isTrue(done.Processing_Error__c.contains('no phone and no email'), done.Processing_Error__c);
-        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE]);
+        Assert.areEqual('Processed', result(cancelled.Id).Processing_Status__c, 'Error: ' + result(cancelled.Id).Processing_Error__c);
+        Order saved = cancellationOf(result(pending.Id).Order__c);
+        Assert.areEqual('Cancelled', saved.Status);
+        Assert.areEqual('voided', saved.Payment_Status__c);
+        Assert.isNull(saved.Loyalty_Reversed_At__c);
+        Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE]);
+    }
+
+    /** A26: a Draft order whose next record says paid and cancelled at once is Cancelled and never earns. */
+    @IsTest
+    static void aDraftOrderPaidAndCancelledAtOnceNeverEarns() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c pending = send(stage('6207', 'pending', 5000000,
+            new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) }, '2026-11-18T05:00:00Z'));
+        process();
+
+        Test.startTest();
+        Staging_Order__c cancelled = send(cancelledVersion('6207', 'paid', '2026-11-20T09:30:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(cancelled.Id).Processing_Status__c, 'Error: ' + result(cancelled.Id).Processing_Error__c);
+        Order saved = cancellationOf(result(pending.Id).Order__c);
+        Assert.areEqual('Cancelled', saved.Status);
+        Assert.areEqual('paid', saved.Payment_Status__c);
+        Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE], 'Never earned');
+    }
+
+    // =====================================================================
+    // Refunded in Shopify, not cancelled (A33)
+    // =====================================================================
+
+    /**
+     * A33: the whole payment of a paid order is returned, inside the
+     * cancellation period, without the order being cancelled. The Order
+     * stays Activated with payment status refunded, and its Pending points
+     * are never released; spend and CLV leave it out because it is no
+     * longer paid.
+     */
+    @IsTest
+    static void aFullRefundInsideThePeriodNeverReleasesThePoints() {
+        LoyaltyEngine.cancellationPeriodForTest = 7;
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) };
+        Staging_Order__c sale = send(stage('6210', 'paid', 5000000, lines, '2026-11-18T05:00:00Z'));
+        process();
+        Id orderId = result(sale.Id).Order__c;
+
+        Test.startTest();
+        Staging_Order__c refund = stage('6210', 'refunded', 5000000, lines, '2026-11-20T09:30:00Z');
+        refund.Total_Refunded_Amount__c = 5000000;
+        send(refund);
+        process();
+        Test.stopTest();
+
+        Staging_Order__c done = result(refund.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.isNull(done.Processing_Error__c);
+        Order saved = cancellationOf(orderId);
+        Assert.areEqual('Activated', saved.Status, 'Refunded, not cancelled');
+        Assert.areEqual('refunded', saved.Payment_Status__c);
+        Assert.isNull(saved.Cancelled_At__c);
+        Assert.isNotNull(saved.Loyalty_Reversed_At__c, 'Handled by the trigger');
+        Loyalty_Transaction__c row = earnRowOf(orderId);
+        Assert.areEqual('Cancelled', row.Status__c);
+        Assert.isTrue(row.Reason__c.contains('refunded within the cancellation period'), row.Reason__c);
+        Assert.areEqual(0, balance());
+        Account figures = [SELECT Last_12M_Spend__c, CLV__c FROM Account WHERE Id = :customer.Id WITH SYSTEM_MODE];
+        Assert.areEqual(0, figures.Last_12M_Spend__c, 'Spend leaves it out');
+        Assert.areEqual(0, figures.CLV__c, 'CLV leaves it out');
+    }
+
+    /** A33, A35: a full refund after the period keeps the released points and says so; the cancellation that follows changes nothing more. */
+    @IsTest
+    static void aRefundAfterThePeriodKeepsThePointsAndSaysSo() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) };
+        Staging_Order__c sale = send(stage('6211', 'paid', 5000000, lines, '2026-11-18T05:00:00Z'));
+        process();
+        Staging_Order__c refund = send(stage('6211', 'refunded', 5000000, lines, '2026-11-30T09:30:00Z'));
+        process();
+        Assert.areEqual('Processed', result(refund.Id).Processing_Status__c);
+        Assert.isTrue(result(refund.Id).Processing_Error__c.contains('refunded after the cancellation period had passed'),
+            result(refund.Id).Processing_Error__c);
+
+        Test.startTest();
+        Staging_Order__c cancelled = send(cancelledVersion('6211', 'refunded', '2026-12-01T09:30:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(cancelled.Id).Processing_Status__c, 'Error: ' + result(cancelled.Id).Processing_Error__c);
+        Assert.areEqual('Cancelled', cancellationOf(result(sale.Id).Order__c).Status);
+        Assert.areEqual(1000, balance(), 'The released points stay');
+        Assert.areEqual(1, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE], 'Only the Earn row');
+    }
+
+    /** A33: a partly refunded order keeps its points - only its payment status changes. */
+    @IsTest
+    static void aPartRefundKeepsThePoints() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', null, 1, 5000000) };
+        Staging_Order__c sale = send(stage('6212', 'paid', 5000000, lines, '2026-11-18T05:00:00Z'));
+        process();
+
+        Test.startTest();
+        Staging_Order__c partRefund = send(stage('6212', 'partially_refunded', 5000000, lines, '2026-11-20T09:30:00Z'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(partRefund.Id).Processing_Status__c, 'Error: ' + result(partRefund.Id).Processing_Error__c);
+        Order saved = cancellationOf(result(sale.Id).Order__c);
+        Assert.areEqual('Activated', saved.Status);
+        Assert.areEqual('partially_refunded', saved.Payment_Status__c);
+        Assert.isNull(saved.Loyalty_Reversed_At__c, 'Not reversed');
+        Assert.areEqual(1000, balance(), 'The points are kept');
     }
 
     // =====================================================================
@@ -933,7 +1207,7 @@ private class ShopifyOrderSyncBatchTest {
 
         Staging_Order__c refused = result(empty.Id);
         Assert.areEqual('Failed', refused.Processing_Status__c);
-        Assert.isTrue(refused.Processing_Error__c.contains('cannot be activated without a product'), refused.Processing_Error__c);
+        Assert.isTrue(refused.Processing_Error__c.contains('cannot be saved without a product'), refused.Processing_Error__c);
     }
 
     /** A line without an id cannot be matched on the next push: the order fails. */

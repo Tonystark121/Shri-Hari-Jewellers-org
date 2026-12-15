@@ -26,6 +26,16 @@
                 <default>false</default>
                 <label>Bonus</label>
             </value>
+            <value>
+                <fullName>Restored</fullName>
+                <default>false</default>
+                <label>Restored</label>
+            </value>
+            <value>
+                <fullName>Cancelled</fullName>
+                <default>false</default>
+                <label>Cancelled</label>
+            </value>
         </valueSetDefinition>
     </valueSet>
 </CustomField>

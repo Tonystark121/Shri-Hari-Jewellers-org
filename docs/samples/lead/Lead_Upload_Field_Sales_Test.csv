@@ -1,0 +1,12 @@
+Salutation,First Name,Last Name *,Phone *,WhatsApp Number,Email,Date of Birth (YYYY-MM-DD),Street,City/Town/Village,State,Postal Code,Country,Product Description *,Marital Status,Anniversary Date (YYYY-MM-DD),Status,Lead Source,Other Information (required when Lead Source is Other),Agent Name (required when Lead Source is Field Sales),Walk-In (Yes/No),Store Code,Campaign Name,WA Opt In (Yes/No),SMS Opt In (Yes/No),Email Opt In (Yes/No),Company,Shop Size in sq. ft.,Approximate Investment Budget,Business Category,Other Business Category Information (when Business Category is Others),Industry,B2B Lead (Yes/No),Title,Website,District,Market Area (Name),GST Number,Owner Id (User Id or Username; blank = you)
+,PWT,FS Valid,9000077101,,,,,Kolkata,,,,"Gold chain, 22K",,,,Field Sales,,Ravi Kumar,,,,,,,,,,,,,,,,,,,
+,PWT,FS Lowercase,9000077102,,,,,Kolkata,,,,"Gold chain, 22K",,,,field sales,,Suman Das,,,,,,,,,,,,,,,,,,,
+,PWT,FS Trim,9000077103,,,,,Kolkata,,,,"Gold chain, 22K",,,,Field Sales,,   Anil Sharma   ,,,,,,,,,,,,,,,,,,,
+,PWT,FS No Agent,9000077104,,,,,Kolkata,,,,"Gold chain, 22K",,,,Field Sales,,,,,,,,,,,,,,,,,,,,,
+,PWT,FS Spaces Agent,9000077105,,,,,Kolkata,,,,"Gold chain, 22K",,,,Field Sales,,     ,,,,,,,,,,,,,,,,,,,
+,PWT,FS Too Long,9000077106,,,,,Kolkata,,,,"Gold chain, 22K",,,,Field Sales,,XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX,,,,,,,,,,,,,,,,,,,
+,PWT,Shopify With Agent,9000077107,,,,,Kolkata,,,,"Gold chain, 22K",,,,Shopify,,Ignored Agent,,,,,,,,,,,,,,,,,,,
+,PWT,Blank Source With Agent,9000077108,,,,,Kolkata,,,,"Gold chain, 22K",,,,,,Ignored Agent,,,,,,,,,,,,,,,,,,,
+,PWT,Other With Agent,9000077109,,,,,Kolkata,,,,"Gold chain, 22K",,,,Other,Met at a trade fair,Ignored Agent,,,,,,,,,,,,,,,,,,,
+,PWT,FS Existing Customer,9000011121,,,,,Kolkata,,,,"Gold chain, 22K",,,,Field Sales,,Ravi Kumar,,,,,,,,,,,,,,,,,,,
+,PWT,FS B2B,9000077111,9000077110,,,,Kolkata,,,,"Gold chain, 22K",,,,Field Sales,,Priya Sen,,,,,,,PWT FS Jewellers,,,,,,,,,,,,

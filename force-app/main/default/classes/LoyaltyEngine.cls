@@ -19,6 +19,17 @@
  * Date chosen when it was given. A separate scheduled job marks lots
  * Expired.
  *
+ * Points earned on a bill are held for the cancellation period
+ * (Loyalty_General_Setting__mdt "Default", Cancellation Period Days): the
+ * Earn row is saved as Pending - not in the balance, not spendable. The
+ * record-triggered flow "Loyalty Transaction: Release Pending Points" comes
+ * back to the row when the period has passed (its offset is set in the flow
+ * and must be kept equal to the setting by hand) and calls releasePending:
+ * the row becomes an Active lot and its points join the balance. An order
+ * cancelled or fully refunded inside the period only has its Pending row
+ * cancelled, so points are never spent before the sale is safe. With a
+ * period of 0, points are Active at once.
+ *
  * The ledger and the balance are system-maintained: the user saving the
  * order (a store user or the integration user) needs no access to them. Queries and DML
  * therefore run explicitly in system mode (WITH SYSTEM_MODE / AS SYSTEM),
@@ -58,8 +69,28 @@ public with sharing class LoyaltyEngine {
     @TestVisible
     private static final String LEDGER_TYPE_REDEEMED = 'Redeemed';
 
+    /** The Order Status of a cancelled order. */
+    private static final String ORDER_STATUS_CANCELLED = 'Cancelled';
+
+    /** Points a cancelled order had redeemed, given back as a new lot. */
+    @TestVisible
+    private static final String LEDGER_TYPE_RESTORED = 'Restored';
+
+    /** The Payment Status of an order whose whole payment was returned. */
+    private static final String PAYMENT_STATUS_REFUNDED = 'refunded';
+
+    /** The one record of Loyalty_General_Setting__mdt. */
+    private static final String GENERAL_SETTING = 'Default';
+
+    /** The cancellation period when the setting is missing. */
+    private static final Integer DEFAULT_CANCELLATION_PERIOD_DAYS = 7;
+
+    /** Test only: the cancellation period in days. Tests that do not set it earn at once (0). */
+    @TestVisible
+    private static Integer cancellationPeriodForTest;
+
     /** Ledger types that are lots: points that can be spent and that expire. */
-    public static final Set<String> LOT_TYPES = new Set<String>{ LEDGER_TYPE_EARN, LEDGER_TYPE_BONUS };
+    public static final Set<String> LOT_TYPES = new Set<String>{ LEDGER_TYPE_EARN, LEDGER_TYPE_BONUS, LEDGER_TYPE_RESTORED };
 
     @TestVisible
     private static final String SOURCE_MANUAL = 'Manual';
@@ -74,8 +105,22 @@ public with sharing class LoyaltyEngine {
     @TestVisible
     private static final String LEDGER_STATUS_ACTIVE = 'Active';
 
+    /** Earned, held for the cancellation period: not in the balance yet. */
+    @TestVisible
+    private static final String LEDGER_STATUS_PENDING = 'Pending';
+
     @TestVisible
     private static final String LEDGER_STATUS_REDEEMED = 'Redeemed';
+
+    @TestVisible
+    private static final String LEDGER_STATUS_EXPIRED = 'Expired';
+
+    @TestVisible
+    private static final String LEDGER_STATUS_CANCELLED = 'Cancelled';
+
+    /** Source of the ledger rows Salesforce writes itself when an order is cancelled. */
+    @TestVisible
+    private static final String SOURCE_SALESFORCE = 'Salesforce';
 
 
     /**
@@ -92,14 +137,18 @@ public with sharing class LoyaltyEngine {
      *   2. Consume eligible earning lots, oldest first.
      *   3. Create the Redeemed event.
      *   4. Calculate the points earned on the Net Amount.
-     *   5. Create the Earn event (the new earning lot).
-     *   6. Update the Loyalty Record.
+     *   5. Create the Earn event. With a cancellation period it is Pending:
+     *      held out of the balance until releasePending, and dated for the
+     *      day the period ends. Without one it is an Active lot at once.
+     *   6. Update the Loyalty Record (points redeemed always; points earned
+     *      only when they are not held).
      *
      * Net Amount (Amount - Voucher Discount - Points Redeemed) is stamped
      * before the bill is saved, by GiftVoucherRedemption.
      *
-     * Points earned by a bill are never available to that same bill, but a
-     * later bill in the same batch can spend them.
+     * Points earned by a bill are never available to that same bill. Held
+     * points are available to no bill until they are released; points that
+     * are not held can be spent by a later bill in the same batch.
      */
     public static void processEarn( List<Order> newTransactions ) {
 
@@ -183,6 +232,11 @@ public with sharing class LoyaltyEngine {
         // ---------------------------------------------------------
 
         Datetime processedAt = Datetime.now();
+
+        // Points earned are held for the cancellation period, counted from
+        // today: the day the order became paid.
+        Integer holdDays = cancellationPeriodDays();
+        Boolean held = holdDays > 0;
 
         // Existing lots a redemption touched - only these are updated.
         Map<Id, Loyalty_Transaction__c> consumedLots = new Map<Id, Loyalty_Transaction__c>();
@@ -278,9 +332,21 @@ public with sharing class LoyaltyEngine {
 
                 Loyalty_Transaction__c lot = earningLot( loyalty, transactionRecord, transactionDate, pointsEarned, tier, earningRate, netAmount, processedAt );
 
-                newEvents.add(lot);
-                addInFifoOrder(lots, lot);
+                if (held) {
+                    // Not a lot yet: nothing can spend it. Credit Date is the
+                    // day the period ends; releasePending sets the real one.
+                    lot.Status__c = LEDGER_STATUS_PENDING;
+                    lot.Credit_Date__c = Date.today().addDays(holdDays);
+                    lot.Expiry_Date__c = lot.Credit_Date__c.addDays(EARNED_POINTS_VALIDITY_DAYS);
+                    newEvents.add(lot);
+                } else {
+                    newEvents.add(lot);
+                    addInFifoOrder(lots, lot);
+                }
             }
+
+            // Held points join the balance when they are released.
+            Integer pointsCredited = held ? 0 : pointsEarned;
 
 
             // -----------------------------------------------------
@@ -288,14 +354,14 @@ public with sharing class LoyaltyEngine {
             //
             // New Balance =
             // Old Balance
-            // + Points Earned
+            // + Points Earned (unless held for the cancellation period)
             // - Points Redeemed
             //
             // Never negative.
             // -----------------------------------------------------
 
-            loyalty.Points_Balance__c = Math.max( 0, currentBalance + pointsEarned - pointsRedeemed );
-            loyalty.Total_Points_Earned__c = whole(loyalty.Total_Points_Earned__c) + pointsEarned;
+            loyalty.Points_Balance__c = Math.max( 0, currentBalance + pointsCredited - pointsRedeemed );
+            loyalty.Total_Points_Earned__c = whole(loyalty.Total_Points_Earned__c) + pointsCredited;
             loyalty.Total_Points_Redeemed__c = whole(loyalty.Total_Points_Redeemed__c) + pointsRedeemed;
 
             // -----------------------------------------------------
@@ -304,10 +370,11 @@ public with sharing class LoyaltyEngine {
             // Last_Transaction_Date__c is the latest bill that
             // EARNED points, so a bill that earned nothing (for
             // example one settled entirely in points) leaves it
-            // alone, as does a back-dated bill.
+            // alone, as does a back-dated bill. Held points move it
+            // when they are released.
             // -----------------------------------------------------
 
-            if (pointsEarned > 0 && (loyalty.Last_Transaction_Date__c == null || loyalty.Last_Transaction_Date__c <= transactionDate)) {
+            if (pointsCredited > 0 && (loyalty.Last_Transaction_Date__c == null || loyalty.Last_Transaction_Date__c <= transactionDate)) {
                 loyalty.Last_Transaction_Date__c = transactionDate;
             }
         }
@@ -330,6 +397,337 @@ public with sharing class LoyaltyEngine {
         }
 
         update as system loyaltyByAccount.values();
+    }
+
+    /**
+     * The cancellation period, in days: how long points earned on a bill
+     * are held as Pending. From Loyalty_General_Setting__mdt "Default"; 7
+     * when the setting is missing; 0 means points are Active at once.
+     */
+    public static Integer cancellationPeriodDays() {
+        if (cancellationPeriodForTest != null) {
+            return cancellationPeriodForTest;
+        }
+        if (Test.isRunningTest()) {
+            return 0; // tests do not depend on the org's setting
+        }
+        Loyalty_General_Setting__mdt setting = Loyalty_General_Setting__mdt.getInstance(GENERAL_SETTING);
+        return setting == null || setting.Cancellation_Period_Days__c == null
+            ? DEFAULT_CANCELLATION_PERIOD_DAYS
+            : Math.max(0, setting.Cancellation_Period_Days__c.intValue());
+    }
+
+    /**
+     * Releases points held for the cancellation period.
+     *
+     * Called by the flow "Loyalty Transaction: Release Pending Points" when
+     * the period of a Pending Earn row has passed (through the Allot Loyalty
+     * Points action, which is this class's one flow action). For each row
+     * still Pending:
+     *
+     *   - its order is Cancelled, or its Payment Status is refunded: the
+     *     row is Cancelled and nothing is credited. The cancellation itself
+     *     normally did this already; this is the second check.
+     *   - otherwise the row becomes an Active lot: Credit Date today, Expiry
+     *     Date today + 365, and the Loyalty Record's balance and Total
+     *     Points Earned go up. Last Transaction Date moves to the bill's
+     *     date when that is later.
+     *
+     * A row that is no longer Pending is left alone, so a second call does
+     * nothing. The Loyalty Records are locked first, like everywhere else.
+     */
+    public static void releasePending( Set<Id> ledgerIds ) {
+
+        if (ledgerIds == null || ledgerIds.isEmpty()) {
+            return;
+        }
+
+        Set<Id> loyaltyIds = new Set<Id>();
+        for (Loyalty_Transaction__c row : [
+            SELECT Loyalty_Record__c FROM Loyalty_Transaction__c
+            WHERE Id IN :ledgerIds AND Transaction_Type__c = :LEDGER_TYPE_EARN AND Status__c = :LEDGER_STATUS_PENDING
+            WITH SYSTEM_MODE
+        ]) {
+            loyaltyIds.add(row.Loyalty_Record__c);
+        }
+
+        if (loyaltyIds.isEmpty()) {
+            return;
+        }
+
+        Map<Id, Loyalty_Record__c> loyaltyById = new Map<Id, Loyalty_Record__c>([
+            SELECT Id, Points_Balance__c, Total_Points_Earned__c, Last_Transaction_Date__c
+            FROM Loyalty_Record__c
+            WHERE Id IN :loyaltyIds
+            WITH SYSTEM_MODE
+            FOR UPDATE
+        ]);
+
+        Date today = Date.today();
+        Datetime processedAt = Datetime.now();
+        List<Loyalty_Transaction__c> changedRows = new List<Loyalty_Transaction__c>();
+        Set<Id> creditedLoyaltyIds = new Set<Id>();
+
+        // Read again under the lock: a cancellation may have just changed a row.
+        for (Loyalty_Transaction__c row : [
+            SELECT Id, Loyalty_Record__c, Points_Earned__c, Order__c, Order__r.OrderNumber,
+                   Order__r.Status, Order__r.Payment_Status__c, Order__r.Purchase_Date__c
+            FROM Loyalty_Transaction__c
+            WHERE Id IN :ledgerIds AND Transaction_Type__c = :LEDGER_TYPE_EARN AND Status__c = :LEDGER_STATUS_PENDING
+            WITH SYSTEM_MODE
+            ORDER BY CreatedDate ASC, Id ASC
+        ]) {
+            Integer points = whole(row.Points_Earned__c);
+
+            Boolean undone = row.Order__c != null
+                && (row.Order__r.Status == ORDER_STATUS_CANCELLED || row.Order__r.Payment_Status__c == PAYMENT_STATUS_REFUNDED);
+
+            if (undone) {
+                changedRows.add(new Loyalty_Transaction__c(
+                    Id = row.Id,
+                    Status__c = LEDGER_STATUS_CANCELLED,
+                    Remaining_Points__c = 0,
+                    Reason__c = ('Order ' + row.Order__r.OrderNumber + ' was cancelled or refunded within the cancellation period: its '
+                        + points + ' points were never released.').left(255),
+                    Processed_Date__c = processedAt
+                ));
+                continue;
+            }
+
+            changedRows.add(new Loyalty_Transaction__c(
+                Id = row.Id,
+                Status__c = LEDGER_STATUS_ACTIVE,
+                Remaining_Points__c = points,
+                Credit_Date__c = today,
+                Expiry_Date__c = today.addDays(EARNED_POINTS_VALIDITY_DAYS),
+                Processed_Date__c = processedAt
+            ));
+
+            Loyalty_Record__c loyalty = loyaltyById.get(row.Loyalty_Record__c);
+            loyalty.Points_Balance__c = whole(loyalty.Points_Balance__c) + points;
+            loyalty.Total_Points_Earned__c = whole(loyalty.Total_Points_Earned__c) + points;
+
+            Date billDate = row.Order__c == null || row.Order__r.Purchase_Date__c == null ? today : row.Order__r.Purchase_Date__c.date();
+            if (loyalty.Last_Transaction_Date__c == null || loyalty.Last_Transaction_Date__c <= billDate) {
+                loyalty.Last_Transaction_Date__c = billDate;
+            }
+            creditedLoyaltyIds.add(loyalty.Id);
+        }
+
+        if (!changedRows.isEmpty()) {
+            update as system changedRows;
+        }
+
+        List<Loyalty_Record__c> credited = new List<Loyalty_Record__c>();
+        for (Id loyaltyId : creditedLoyaltyIds) {
+            credited.add(loyaltyById.get(loyaltyId));
+        }
+        if (!credited.isEmpty()) {
+            update as system credited;
+        }
+    }
+
+    /**
+     * Reverses the loyalty of orders that have just been cancelled or fully
+     * refunded.
+     *
+     * Called from OrderTriggerHandler for Orders that were processed as
+     * paid (Loyalty Processed At is set) and have just become Cancelled, or
+     * whose Payment Status has just become refunded. The ledger rows say
+     * which of the two it was. For each one, in chronological order:
+     *
+     *   1. The points it redeemed are given back as a new Restored lot,
+     *      usable for 365 days from today. The ledger does not record which
+     *      lots the redemption drew on, so those lots cannot be refilled;
+     *      a new lot is the exact equivalent in points. Total Points
+     *      Redeemed goes down.
+     *   2. The points it earned:
+     *        - still Pending (inside the cancellation period): the row is
+     *          Cancelled. They were never in the balance, so nothing else
+     *          moves - this is the normal case.
+     *        - already released (cancelled after the period): they are
+     *          left with the customer. Nothing is taken back and nothing is
+     *          written off; pointsKept reports them so the caller can say
+     *          so.
+     *
+     * The ledger rows are found by the order, and the Loyalty Record is the
+     * one they sit on - not the order's current Account - so an order moved
+     * to another household after it earned is reversed where it earned.
+     */
+    public static void reverseCancelled( List<Order> cancelledOrders ) {
+
+        if (cancelledOrders == null || cancelledOrders.isEmpty()) {
+            return;
+        }
+
+        Set<Id> orderIds = new Map<Id, Order>(cancelledOrders).keySet();
+        Set<String> rowTypes = new Set<String>{ LEDGER_TYPE_EARN, LEDGER_TYPE_REDEEMED };
+
+        // ---------------------------------------------------------
+        // 1. The households these orders earned in, locked
+        // ---------------------------------------------------------
+
+        Set<Id> loyaltyIds = new Set<Id>();
+        for (Loyalty_Transaction__c row : [
+            SELECT Loyalty_Record__c FROM Loyalty_Transaction__c
+            WHERE Order__c IN :orderIds AND Transaction_Type__c IN :rowTypes
+            WITH SYSTEM_MODE
+        ]) {
+            loyaltyIds.add(row.Loyalty_Record__c);
+        }
+
+        if (loyaltyIds.isEmpty()) {
+            return;
+        }
+
+        Map<Id, Loyalty_Record__c> loyaltyById = new Map<Id, Loyalty_Record__c>([
+            SELECT Id, Account__c, Points_Balance__c, Total_Points_Redeemed__c
+            FROM Loyalty_Record__c
+            WHERE Id IN :loyaltyIds
+            WITH SYSTEM_MODE
+            FOR UPDATE
+        ]);
+
+        // ---------------------------------------------------------
+        // 2. The orders' own ledger rows, read again under the lock
+        // ---------------------------------------------------------
+
+        Map<Id, Loyalty_Transaction__c> pendingByOrder = new Map<Id, Loyalty_Transaction__c>();
+        Map<Id, Integer> redeemedByOrder = new Map<Id, Integer>();
+        Map<Id, Id> loyaltyByOrder = new Map<Id, Id>();
+
+        for (Loyalty_Transaction__c row : [
+            SELECT Id, Order__c, Loyalty_Record__c, Transaction_Type__c, Status__c, Points_Earned__c
+            FROM Loyalty_Transaction__c
+            WHERE Order__c IN :orderIds AND Transaction_Type__c IN :rowTypes
+            WITH SYSTEM_MODE
+            ORDER BY CreatedDate ASC, Id ASC
+        ]) {
+            loyaltyByOrder.put(row.Order__c, row.Loyalty_Record__c);
+            if (row.Transaction_Type__c == LEDGER_TYPE_REDEEMED) {
+                Integer before = redeemedByOrder.containsKey(row.Order__c) ? redeemedByOrder.get(row.Order__c) : 0;
+                redeemedByOrder.put(row.Order__c, before + whole(row.Points_Earned__c));
+            } else if (row.Status__c == LEDGER_STATUS_PENDING) {
+                pendingByOrder.put(row.Order__c, row);
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 3. Each order, earliest first
+        // ---------------------------------------------------------
+
+        List<Order> orders = new List<Order>(cancelledOrders);
+        orders.sort(new ChronologicalOrder());
+
+        Date today = Date.today();
+        Datetime processedAt = Datetime.now();
+        List<Loyalty_Transaction__c> cancelledRows = new List<Loyalty_Transaction__c>();
+        List<Loyalty_Transaction__c> restoredLots = new List<Loyalty_Transaction__c>();
+        Set<Id> changedLoyaltyIds = new Set<Id>();
+
+        for (Order orderRecord : orders) {
+
+            Id loyaltyId = loyaltyByOrder.get(orderRecord.Id);
+            if (loyaltyId == null || !loyaltyById.containsKey(loyaltyId)) {
+                continue;
+            }
+            Loyalty_Record__c loyalty = loyaltyById.get(loyaltyId);
+            String orderName = String.isBlank(orderRecord.OrderNumber) ? String.valueOf(orderRecord.Id) : orderRecord.OrderNumber;
+            // What undid the sale, for the ledger: a cancellation, else a full refund.
+            String undoneBy = orderRecord.Status == ORDER_STATUS_CANCELLED ? 'cancelled' : 'refunded';
+
+            // -----------------------------------------------------
+            // The points this bill redeemed come back.
+            // -----------------------------------------------------
+
+            Integer redeemed = redeemedByOrder.containsKey(orderRecord.Id) ? redeemedByOrder.get(orderRecord.Id) : 0;
+
+            if (redeemed > 0) {
+
+                restoredLots.add(new Loyalty_Transaction__c(
+                    Loyalty_Record__c = loyalty.Id,
+                    Order__c = orderRecord.Id,
+                    Transaction_Type__c = LEDGER_TYPE_RESTORED,
+                    Status__c = LEDGER_STATUS_ACTIVE,
+                    Source__c = SOURCE_SALESFORCE,
+                    Reason__c = ('Points redeemed on ' + undoneBy + ' order ' + orderName + ' given back.').left(255),
+                    Points_Earned__c = redeemed,
+                    Remaining_Points__c = redeemed,
+                    Credit_Date__c = today,
+                    Expiry_Date__c = today.addDays(EARNED_POINTS_VALIDITY_DAYS),
+                    Processed_Date__c = processedAt
+                ));
+
+                loyalty.Points_Balance__c = whole(loyalty.Points_Balance__c) + redeemed;
+                loyalty.Total_Points_Redeemed__c = Math.max(0, whole(loyalty.Total_Points_Redeemed__c) - redeemed);
+                changedLoyaltyIds.add(loyalty.Id);
+            }
+
+            // -----------------------------------------------------
+            // The points this bill earned, still held: never released.
+            // Points already released stay with the customer.
+            // -----------------------------------------------------
+
+            Loyalty_Transaction__c pending = pendingByOrder.get(orderRecord.Id);
+
+            if (pending != null) {
+                cancelledRows.add(new Loyalty_Transaction__c(
+                    Id = pending.Id,
+                    Status__c = LEDGER_STATUS_CANCELLED,
+                    Remaining_Points__c = 0,
+                    Reason__c = ('Order ' + orderName + ' ' + undoneBy + ' within the cancellation period: its '
+                        + whole(pending.Points_Earned__c) + ' points were never released.').left(255),
+                    Processed_Date__c = processedAt
+                ));
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 4. Save: the cancelled rows, the new lots, the current state
+        // ---------------------------------------------------------
+
+        if (!cancelledRows.isEmpty()) {
+            update as system cancelledRows;
+        }
+
+        if (!restoredLots.isEmpty()) {
+            insert as system restoredLots;
+        }
+
+        List<Loyalty_Record__c> changedLoyalty = new List<Loyalty_Record__c>();
+        for (Id loyaltyId : changedLoyaltyIds) {
+            changedLoyalty.add(loyaltyById.get(loyaltyId));
+        }
+        if (!changedLoyalty.isEmpty()) {
+            update as system changedLoyalty;
+        }
+    }
+
+    /**
+     * The points each of these orders earned that were already released
+     * when it was cancelled or refunded, and so stay with the customer:
+     * order Id to points. Orders whose points were still Pending (now
+     * Cancelled), or that earned nothing, are not in the map.
+     */
+    public static Map<Id, Integer> pointsKept( Set<Id> orderIds ) {
+
+        Map<Id, Integer> kept = new Map<Id, Integer>();
+        Set<String> heldBack = new Set<String>{ LEDGER_STATUS_PENDING, LEDGER_STATUS_CANCELLED };
+
+        for (Loyalty_Transaction__c row : [
+            SELECT Order__c, Points_Earned__c
+            FROM Loyalty_Transaction__c
+            WHERE Order__c IN :orderIds
+              AND Transaction_Type__c = :LEDGER_TYPE_EARN
+              AND Status__c NOT IN :heldBack
+              AND Points_Earned__c > 0
+            WITH SYSTEM_MODE
+        ]) {
+            Integer before = kept.containsKey(row.Order__c) ? kept.get(row.Order__c) : 0;
+            kept.put(row.Order__c, before + whole(row.Points_Earned__c));
+        }
+
+        return kept;
     }
 
     /**
@@ -670,10 +1068,10 @@ public with sharing class LoyaltyEngine {
     // =====================================================================
 
     public class AllotRequest {
-        @InvocableVariable(label='Account Ids' description='The customers to give points to.' required=true)
+        @InvocableVariable(label='Account Ids' description='The customers to give points to. Required to give points.')
         public List<String> accountIds;
 
-        @InvocableVariable(label='Allotment Type' description='Fixed Points, or Percentage of Last 12 Month Spend.' required=true)
+        @InvocableVariable(label='Allotment Type' description='Fixed Points, or Percentage of Last 12 Month Spend. Required to give points.')
         public String allotmentType;
 
         @InvocableVariable(label='Points' description='Fixed Points: the points every customer gets.')
@@ -682,11 +1080,17 @@ public with sharing class LoyaltyEngine {
         @InvocableVariable(label='Percentage' description='Percentage: the % of each customer\'s Last 12 Month Spend given as points.')
         public Decimal percentage;
 
-        @InvocableVariable(label='Expiry Date' description='Last day the points can be redeemed.' required=true)
+        @InvocableVariable(label='Expiry Date' description='Last day the points can be redeemed. Required to give points.')
         public Date expiryDate;
 
-        @InvocableVariable(label='Reason' description='Why the points are given, e.g. Diwali bonus.' required=true)
+        @InvocableVariable(label='Reason' description='Why the points are given, e.g. Diwali bonus. Required to give points.')
         public String reason;
+
+        @InvocableVariable(
+            label='Pending Loyalty Transaction To Release'
+            description='Only for the flow "Loyalty Transaction: Release Pending Points": the Id of a Pending Earn row whose cancellation period has passed. When this is filled, nothing is allotted - the row is released and every other input is ignored.'
+        )
+        public String releaseLedgerId;
     }
 
     public class AllotResult {
@@ -714,16 +1118,41 @@ public with sharing class LoyaltyEngine {
      * Reason and Expiry Date) and their balance and Total Points Earned go
      * up; Last Transaction Date and tier are untouched, as no purchase was
      * made. All or nothing.
+     *
+     * A class can carry only one flow action, so this one also serves the
+     * flow "Loyalty Transaction: Release Pending Points": a request that
+     * names a Pending Loyalty Transaction To Release allots nothing and
+     * releases that row instead (releasePending). All such requests of one
+     * call are released together.
      */
     @InvocableMethod(
         label='Allot Loyalty Points'
-        description='Gives Bonus loyalty points to the selected customers: a fixed number, or a % of Last 12 Month Spend.'
+        description='Gives Bonus loyalty points to the selected customers: a fixed number, or a % of Last 12 Month Spend. Also releases a Pending Earn row when Pending Loyalty Transaction To Release is filled.'
         category='Loyalty'
     )
     public static List<AllotResult> allotBonusPoints(List<AllotRequest> requests) {
+
+        Set<Id> toRelease = new Set<Id>();
+        for (AllotRequest request : requests) {
+            if (String.isNotBlank(request.releaseLedgerId) && request.releaseLedgerId instanceof Id) {
+                toRelease.add((Id) request.releaseLedgerId);
+            }
+        }
+        releasePending(toRelease);
+
         List<AllotResult> results = new List<AllotResult>();
         for (AllotRequest request : requests) {
-            results.add(allot(request));
+            if (String.isNotBlank(request.releaseLedgerId)) {
+                AllotResult released = new AllotResult();
+                released.isSuccess = request.releaseLedgerId instanceof Id;
+                released.errorMessage = released.isSuccess ? null : 'The Loyalty Transaction to release could not be read.';
+                released.customersGiven = 0;
+                released.customersSkipped = 0;
+                released.totalPoints = 0;
+                results.add(released);
+            } else {
+                results.add(allot(request));
+            }
         }
         return results;
     }

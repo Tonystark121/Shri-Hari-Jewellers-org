@@ -207,6 +207,31 @@ private class ShreeHariLeadRestResourceTest {
         Assert.isNull(saved.Qualification_Notes__c, 'No notes unless sent');
     }
 
+    @IsTest
+    static void aFieldSalesLeadSavesTheAgentName() {
+        Map<String, Object> response = post(body(new Map<String, Object>{
+            'leadSource' => 'Field Sales',
+            'agentName' => '  Ravi Kumar  '
+        }));
+
+        Assert.areEqual(201, statusOf(response), 'Accepted: ' + response);
+
+        Lead saved = [SELECT LeadSource, Agent_Name__c FROM Lead LIMIT 1];
+        Assert.areEqual('Field Sales', saved.LeadSource, 'Lead Source as sent');
+        Assert.areEqual('Ravi Kumar', saved.Agent_Name__c, 'Agent Name saved, trimmed');
+    }
+
+    @IsTest
+    static void theAgentNameIsSavedOnlyForFieldSales() {
+        Map<String, Object> response = post(body(new Map<String, Object>{
+            'leadSource' => 'Shopify',
+            'agentName' => 'Ravi Kumar'
+        }));
+
+        Assert.areEqual(201, statusOf(response), 'Accepted: ' + response);
+        Assert.isNull([SELECT Agent_Name__c FROM Lead LIMIT 1].Agent_Name__c, 'Not saved for another Lead Source');
+    }
+
     // =====================================================================
     // Existing customer: an enquiry Case
     // =====================================================================
@@ -317,6 +342,33 @@ private class ShreeHariLeadRestResourceTest {
     @IsTest
     static void rejectsMissingLeadSource() {
         assertBadRequest(post(body(new Map<String, Object>{ 'leadSource' => null })), 'MISSING_REQUIRED_FIELD', 'leadSource');
+    }
+
+    @IsTest
+    static void rejectsFieldSalesWithoutAnAgentName() {
+        assertBadRequest(
+            post(body(new Map<String, Object>{ 'leadSource' => 'Field Sales' })),
+            'MISSING_REQUIRED_FIELD',
+            'agentName'
+        );
+    }
+
+    @IsTest
+    static void rejectsFieldSalesWithABlankAgentName() {
+        assertBadRequest(
+            post(body(new Map<String, Object>{ 'leadSource' => 'Field Sales', 'agentName' => '   ' })),
+            'MISSING_REQUIRED_FIELD',
+            'agentName'
+        );
+    }
+
+    @IsTest
+    static void rejectsAnOversizedAgentName() {
+        assertBadRequest(
+            post(body(new Map<String, Object>{ 'leadSource' => 'Field Sales', 'agentName' => 'A'.repeat(256) })),
+            'VALUE_TOO_LONG',
+            'agentName'
+        );
     }
 
     @IsTest

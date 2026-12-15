@@ -7,9 +7,14 @@ private class LeadUploadServiceTest {
 
     /** The template header row (Lead_Upload_Template static resource). */
     private static final String HEADER =
-        'Salutation,First Name,Last Name *,Phone *,WhatsApp Number,Email,Date of Birth (YYYY-MM-DD),Street,City,State,Postal Code,Country,'
-        + 'Product Description *,Marital Status,Anniversary Date (YYYY-MM-DD),Status,Lead Source,Walk-In (Yes/No),'
-        + 'Store Code,Campaign Name,Company,Industry,Title,Website';
+        'Salutation,First Name,Last Name *,Phone *,WhatsApp Number,Email,Date of Birth (YYYY-MM-DD),Street,City/Town/Village,State,'
+        + 'Postal Code,Country,Product Description *,Marital Status,Anniversary Date (YYYY-MM-DD),Status,Lead Source,'
+        + 'Other Information (required when Lead Source is Other),Agent Name (required when Lead Source is Field Sales),'
+        + 'Walk-In (Yes/No),Store Code,Campaign Name,'
+        + 'WA Opt In (Yes/No),SMS Opt In (Yes/No),Email Opt In (Yes/No),Company,Shop Size in sq. ft.,'
+        + 'Approximate Investment Budget,Business Category,'
+        + 'Other Business Category Information (when Business Category is Others),Industry,B2B Lead (Yes/No),Title,Website,'
+        + 'District,Market Area (Name),GST Number,Owner Id (User Id or Username; blank = you)';
 
     // =====================================================================
     // Helpers
@@ -20,8 +25,12 @@ private class LeadUploadServiceTest {
         List<String> columns = new List<String>{
             'Salutation', 'First Name', 'Last Name', 'Phone', 'WhatsApp Number', 'Email', 'Date of Birth', 'Street', 'City', 'State',
             'Postal Code', 'Country', 'Product Description', 'Marital Status', 'Anniversary Date', 'Status',
-            'Lead Source', 'Walk-In', 'Store Code', 'Campaign Name', 'Company', 'Industry', 'Title', 'Website'
+            'Lead Source', 'Other Information', 'Agent Name', 'Walk-In', 'Store Code', 'Campaign Name',
+            'WA Opt In', 'SMS Opt In', 'Email Opt In', 'Company', 'Shop Size', 'Budget',
+            'Business Category', 'Other Business Category', 'Industry', 'B2B Lead', 'Title', 'Website',
+            'District', 'Market Area', 'GST Number', 'Owner'
         };
+        Assert.areEqual(HEADER.split(',').size(), columns.size(), 'One helper column per template column');
         List<String> values = new List<String>();
         for (String column : columns) {
             String value = cells.get(column);
@@ -209,7 +218,7 @@ private class LeadUploadServiceTest {
         Map<String, String> badDate = customer('BadDate', '9830012316');
         badDate.put('Date of Birth', '25/08/1990');
         Map<String, String> badSource = customer('BadSource', '9830012317');
-        badSource.put('Lead Source', 'Newspaper');
+        badSource.put('Lead Source', 'Not A Real Source');
         Map<String, String> badStore = customer('BadStore', '9830012318');
         badStore.put('Store Code', 'NOPE');
 
@@ -409,5 +418,151 @@ private class LeadUploadServiceTest {
         Assert.areEqual('Enquiry Raised', outcome(results, 3)[0], 'WhatsApp = a customer\'s WhatsApp Number: ' + outcome(results, 3));
         Assert.areEqual('Failed', outcome(results, 4)[0], 'Phone = an earlier row\'s WhatsApp Number');
         Assert.isTrue(outcome(results, 4)[1].startsWith('Same phone, WhatsApp number or email as row'), outcome(results, 4)[1]);
+    }
+
+    // =====================================================================
+    // Company details, opt-ins and owner
+    // =====================================================================
+
+    private static User otherUser() {
+        Profile standardProfile = [SELECT Id FROM Profile WHERE Name = 'Standard User' LIMIT 1];
+        String unique = String.valueOf(Crypto.getRandomInteger()).remove('-');
+        User owner = new User(
+            LastName = 'Owner', Alias = 'upown', Email = 'owner' + unique + '@upload.example.com',
+            Username = 'owner' + unique + '@upload.example.com', ProfileId = standardProfile.Id,
+            TimeZoneSidKey = 'Asia/Kolkata', LocaleSidKey = 'en_IN', EmailEncodingKey = 'UTF-8', LanguageLocaleKey = 'en_US'
+        );
+        insert as system owner;
+        return owner;
+    }
+
+    @IsTest
+    static void savesCompanyDetailsOptInsAndOwner() {
+        User owner = otherUser();
+        Map<String, String> full = customer('Full', '9830044001');
+        full.put('City', 'Barasat');
+        full.put('Lead Source', 'Other');
+        full.put('Other Information', 'Met at a trade fair');
+        full.put('WA Opt In', 'Yes');
+        full.put('SMS Opt In', 'no');
+        full.put('Email Opt In', 'Y');
+        full.put('Company', 'Full Jewels');
+        full.put('Shop Size', '100 - 200');
+        full.put('Budget', '1 - 3 lakh');
+        full.put('Business Category', 'Others');
+        full.put('Other Business Category', 'Gift shop');
+        full.put('B2B Lead', 'Yes');
+        full.put('District', 'North 24 Parganas');
+        full.put('Market Area', 'Barasat Market');
+        full.put('GST Number', '19ABCDE1234F1Z5');
+        full.put('Owner', String.valueOf(owner.Id).left(15));
+        Map<String, String> byUsername = customer('ByUsername', '9830044002');
+        byUsername.put('Owner', owner.Username.toUpperCase());
+        byUsername.put('Business Category', 'Jewellery');
+        byUsername.put('Other Business Category', 'Ignored - category is not Others');
+        Map<String, String> uploader = customer('Uploader', '9830044003');
+
+        Test.startTest();
+        LeadUploadService.UploadResult result = upload(HEADER + '\n' + row(full) + '\n' + row(byUsername) + '\n' + row(uploader));
+        Test.stopTest();
+
+        Assert.areEqual(3, result.leadsCreated, 'All saved: ' + resultsOf(result));
+        Lead saved = [
+            SELECT City, LeadSource, Other_Information__c, WA_Opt_In__c, SMS_Opt_In__c, Email_Opt_In__c, Company,
+                   Business_Type__c, Shop_Size_in_sq_ft__c, Approximate_Investment_Budget__c, Business_Category__c,
+                   Other_Business_Category_Information__c, B2B_Lead__c, District__c, Market_Area_Name__c, GST_Number__c, OwnerId
+            FROM Lead WHERE LastName = 'Full' WITH SYSTEM_MODE
+        ];
+        Assert.areEqual('Barasat', saved.City, 'City/Town/Village column');
+        Assert.areEqual('Met at a trade fair', saved.Other_Information__c, 'Other Information kept for Lead Source Other');
+        Assert.isTrue(saved.WA_Opt_In__c, 'WA Opt In');
+        Assert.isFalse(saved.SMS_Opt_In__c, 'SMS Opt In');
+        Assert.isTrue(saved.Email_Opt_In__c, 'Email Opt In');
+        Assert.areEqual('100 - 200', saved.Shop_Size_in_sq_ft__c, 'Shop Size');
+        Assert.areEqual('1 - 3 Lakh', saved.Approximate_Investment_Budget__c, 'Budget matched regardless of case');
+        Assert.areEqual('Others', saved.Business_Category__c, 'Business Category');
+        Assert.areEqual('Gift shop', saved.Other_Business_Category_Information__c, 'Kept for Others');
+        Assert.isTrue(saved.B2B_Lead__c, 'B2B Lead');
+        Assert.areEqual('B2B', saved.Business_Type__c, 'B2B');
+        Assert.areEqual('North 24 Parganas', saved.District__c, 'District');
+        Assert.areEqual('Barasat Market', saved.Market_Area_Name__c, 'Market Area');
+        Assert.areEqual('19ABCDE1234F1Z5', saved.GST_Number__c, 'GST Number');
+        Assert.areEqual(owner.Id, saved.OwnerId, 'Owner from a 15-character User Id');
+
+        Lead second = [SELECT OwnerId, Other_Business_Category_Information__c FROM Lead WHERE LastName = 'ByUsername' WITH SYSTEM_MODE];
+        Assert.areEqual(owner.Id, second.OwnerId, 'Owner from the Username, ignoring case');
+        Assert.isNull(second.Other_Business_Category_Information__c, 'Only saved when Business Category is Others');
+        Assert.areEqual(UserInfo.getUserId(), [SELECT OwnerId FROM Lead WHERE LastName = 'Uploader' WITH SYSTEM_MODE].OwnerId,
+            'Blank Owner Id means the uploader');
+    }
+
+    @IsTest
+    static void newColumnsAreChecked() {
+        Map<String, String> noOtherInfo = customer('NoOther', '9830044011');
+        noOtherInfo.put('Lead Source', 'Other');
+        Map<String, String> badOptIn = customer('BadOptIn', '9830044012');
+        badOptIn.put('WA Opt In', 'maybe');
+        Map<String, String> badShopSize = customer('BadShop', '9830044013');
+        badShopSize.put('Shop Size', '5000');
+        Map<String, String> badOwner = customer('BadOwner', '9830044014');
+        badOwner.put('Owner', 'nobody@upload.example.com');
+        Map<String, String> badOwnerId = customer('BadOwnerId', '9830044015');
+        badOwnerId.put('Owner', '005000000000000AAA');
+
+        Test.startTest();
+        LeadUploadService.UploadResult result = upload(HEADER + '\n' + row(noOtherInfo) + '\n' + row(badOptIn)
+            + '\n' + row(badShopSize) + '\n' + row(badOwner) + '\n' + row(badOwnerId));
+        Test.stopTest();
+
+        Assert.areEqual(5, result.failedRows, 'Every row fails');
+        List<List<String>> results = resultsOf(result);
+        List<String> expectedReasons = new List<String>{
+            'Other Information is required when Lead Source is Other', 'WA Opt In must be Yes or No',
+            'not a valid Shop Size in sq. ft.', 'not the User Id or Username of an active user', 'not the User Id or Username'
+        };
+        for (Integer i = 0; i < expectedReasons.size(); i++) {
+            Assert.isTrue(outcome(results, i + 1)[1].contains(expectedReasons[i]), 'Row ' + (i + 1) + ': ' + outcome(results, i + 1)[1]);
+        }
+    }
+
+    @IsTest
+    static void agentNameIsRequiredAndSavedOnlyForFieldSales() {
+        Map<String, String> fieldSales = customer('FieldSales', '9830044031');
+        fieldSales.put('Lead Source', 'field sales');
+        fieldSales.put('Agent Name', 'Ravi Kumar');
+        Map<String, String> noAgent = customer('NoAgent', '9830044032');
+        noAgent.put('Lead Source', 'Field Sales');
+        Map<String, String> otherSource = customer('OtherSource', '9830044033');
+        otherSource.put('Lead Source', 'Shopify');
+        otherSource.put('Agent Name', 'Ignored - not Field Sales');
+
+        Test.startTest();
+        LeadUploadService.UploadResult result = upload(HEADER + '\n' + row(fieldSales) + '\n' + row(noAgent) + '\n' + row(otherSource));
+        Test.stopTest();
+
+        Assert.areEqual(2, result.leadsCreated, 'Field Sales with an agent and the other source are saved: ' + resultsOf(result));
+        Assert.areEqual(1, result.failedRows, 'Field Sales without an agent fails');
+        List<List<String>> results = resultsOf(result);
+        Assert.isTrue(outcome(results, 2)[1].contains('Agent Name is required when Lead Source is Field Sales'),
+            'Row 2: ' + outcome(results, 2)[1]);
+
+        Lead saved = [SELECT LeadSource, Agent_Name__c FROM Lead WHERE LastName = 'FieldSales' WITH SYSTEM_MODE];
+        Assert.areEqual('Field Sales', saved.LeadSource, 'Lead Source matched regardless of case');
+        Assert.areEqual('Ravi Kumar', saved.Agent_Name__c, 'Agent Name saved for Field Sales');
+        Assert.isNull([SELECT Agent_Name__c FROM Lead WHERE LastName = 'OtherSource' WITH SYSTEM_MODE].Agent_Name__c,
+            'Only saved when Lead Source is Field Sales');
+        Assert.areEqual(0, [SELECT COUNT() FROM Lead WHERE LastName = 'NoAgent' WITH SYSTEM_MODE], 'The failed row is not saved');
+    }
+
+    @IsTest
+    static void theOlderCityHeaderStillWorks() {
+        Test.startTest();
+        LeadUploadService.UploadResult result = upload(
+            'Last Name,Phone,Product Description,City\nOldCity,9830044021,Ring,Kolkata'
+        );
+        Test.stopTest();
+
+        Assert.areEqual(1, result.leadsCreated, 'Saved: ' + resultsOf(result));
+        Assert.areEqual('Kolkata', [SELECT City FROM Lead WHERE LastName = 'OldCity' WITH SYSTEM_MODE].City, 'City header');
     }
 }

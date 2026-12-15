@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Cancelled_At__c</fullName>
+    <description>When the order was cancelled: Shopify's cancelled_at, or the moment the Order was set to Cancelled in Salesforce when no time was given.</description>
+    <label>Cancelled At</label>
+    <required>false</required>
+    <type>DateTime</type>
+</CustomField>

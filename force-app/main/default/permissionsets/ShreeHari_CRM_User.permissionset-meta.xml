@@ -988,6 +988,11 @@
     </fieldPermissions>
     <fieldPermissions>
         <editable>false</editable>
+        <field>Loyalty_Record__c.Pending_Points__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
         <field>Loyalty_Record__c.Total_Points_Expired__c</field>
         <readable>true</readable>
     </fieldPermissions>
@@ -1363,6 +1368,21 @@
     </fieldPermissions>
     <fieldPermissions>
         <editable>false</editable>
+        <field>Order.Loyalty_Reversed_At__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Order.Cancelled_At__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>Order.Cancel_Reason__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
         <field>Order.Shopify_Order_Id__c</field>
         <readable>true</readable>
     </fieldPermissions>
@@ -1384,6 +1404,16 @@
     <fieldPermissions>
         <editable>false</editable>
         <field>Order.Tax_Price__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Order.Line_Items_Subtotal_Price__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Order.Total_Duties__c</field>
         <readable>true</readable>
     </fieldPermissions>
     <fieldPermissions>

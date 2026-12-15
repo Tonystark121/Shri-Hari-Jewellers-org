@@ -15,7 +15,13 @@
  *   - Status is New when blank; Converted fails the row, because a Lead
  *     converts only with its first bill, through the Convert button;
  *   - a blank Company makes the Lead B2C (LeadTriggerHandler assigns
- *     "<Name> B2C (<Lead Number>)"); a Company makes it B2B;
+ *     "<Name> B2C (<Lead Number>)"); a Company or B2B Lead = Yes makes it B2B;
+ *   - Other Information is required when Lead Source is Other and saved
+ *     only then; Agent Name is required when Lead Source is Field Sales and
+ *     saved only then; Other Business Category Information is saved only when
+ *     Business Category is Others (as on the New Lead screen);
+ *   - Owner Id (a User Id or Username of an active user) sets the Lead
+ *     owner; blank means the uploader. Enquiry Cases keep the account owner;
  *   - an existing customer (same phone, WhatsApp number or email on an
  *     Account or Contact - any of the row's numbers against any stored one)
  *     gets an enquiry Case instead of a Lead - Origin Phone, Priority
@@ -31,7 +37,8 @@
  *
  * Columns are matched by header name, ignoring case, spaces, "*" and
  * anything in brackets, so the template header "Date of Birth (YYYY-MM-DD)"
- * and a plain "Date of Birth" both work. Unknown columns (such as the
+ * and a plain "Date of Birth" both work; the older "City" header still
+ * works for City/Town/Village. Unknown columns (such as the
  * Result columns of a results file) are ignored.
  *
  * One upload runs in one transaction, so a file is limited to MAX_ROWS
@@ -91,6 +98,30 @@ public with sharing class LeadUploadService {
     private static final String COL_INDUSTRY = 'industry';
     private static final String COL_TITLE = 'title';
     private static final String COL_WEBSITE = 'website';
+    private static final String COL_OTHER_INFORMATION = 'otherinformation';
+    private static final String COL_AGENT_NAME = 'agentname';
+    private static final String COL_WA_OPT_IN = 'waoptin';
+    private static final String COL_SMS_OPT_IN = 'smsoptin';
+    private static final String COL_EMAIL_OPT_IN = 'emailoptin';
+    private static final String COL_SHOP_SIZE = 'shopsizeinsqft';
+    private static final String COL_BUDGET = 'approximateinvestmentbudget';
+    private static final String COL_BUSINESS_CATEGORY = 'businesscategory';
+    private static final String COL_OTHER_BUSINESS_CATEGORY = 'otherbusinesscategoryinformation';
+    private static final String COL_B2B_LEAD = 'b2blead';
+    private static final String COL_DISTRICT = 'district';
+    private static final String COL_MARKET_AREA = 'marketarea';
+    private static final String COL_GST_NUMBER = 'gstnumber';
+    private static final String COL_OWNER = 'ownerid';
+
+    private static final String OTHER_LEAD_SOURCE = 'Other';
+    private static final String FIELD_SALES_LEAD_SOURCE = 'Field Sales';
+    private static final String OTHERS_BUSINESS_CATEGORY = 'Others';
+
+    /** Other header names accepted for a column: alias key => column key. */
+    private static final Map<String, String> COLUMN_ALIASES = new Map<String, String>{
+        'citytownvillage' => COL_CITY,
+        'owner' => COL_OWNER
+    };
 
     /** Required columns, with the label shown when one is missing. */
     private static final Map<String, String> REQUIRED_COLUMNS = new Map<String, String>{
@@ -202,6 +233,9 @@ public with sharing class LeadUploadService {
         Map<String, Integer> columnIndex = new Map<String, Integer>();
         for (Integer i = 0; i < header.size(); i++) {
             String key = columnKey(header[i]);
+            if (COLUMN_ALIASES.containsKey(key)) {
+                key = COLUMN_ALIASES.get(key);
+            }
             if (String.isNotBlank(key) && !columnIndex.containsKey(key)) {
                 columnIndex.put(key, i);
             }
@@ -514,6 +548,29 @@ public with sharing class LeadUploadService {
         String status = statusValue(value(row, columnIndex, COL_STATUS));
         String company = value(row, columnIndex, COL_COMPANY);
 
+        String leadSource = picklistValue(value(row, columnIndex, COL_LEAD_SOURCE), Lead.LeadSource, 'Lead Source');
+        String otherInformation;
+        if (leadSource == OTHER_LEAD_SOURCE) {
+            otherInformation = value(row, columnIndex, COL_OTHER_INFORMATION);
+            if (String.isBlank(otherInformation)) {
+                throw new RowException('Other Information is required when Lead Source is Other.');
+            }
+        }
+        String agentName;
+        if (leadSource == FIELD_SALES_LEAD_SOURCE) {
+            agentName = value(row, columnIndex, COL_AGENT_NAME);
+            if (String.isBlank(agentName)) {
+                throw new RowException('Agent Name is required when Lead Source is Field Sales.');
+            }
+        }
+
+        String businessCategory = picklistValue(
+            value(row, columnIndex, COL_BUSINESS_CATEGORY), Lead.Business_Category__c, 'Business Category'
+        );
+        String otherBusinessCategory = businessCategory == OTHERS_BUSINESS_CATEGORY
+            ? value(row, columnIndex, COL_OTHER_BUSINESS_CATEGORY)
+            : null;
+
         Lead leadRecord = new Lead(
             Salutation = picklistValue(value(row, columnIndex, COL_SALUTATION), Lead.Salutation, 'Salutation'),
             FirstName = value(row, columnIndex, COL_FIRST_NAME),
@@ -531,15 +588,36 @@ public with sharing class LeadUploadService {
             Marital_Status__c = maritalStatus,
             Anniversary_Date__c = anniversary,
             Status = status,
-            LeadSource = picklistValue(value(row, columnIndex, COL_LEAD_SOURCE), Lead.LeadSource, 'Lead Source'),
-            Walk_In_Flag__c = walkIn(value(row, columnIndex, COL_WALK_IN)),
+            LeadSource = leadSource,
+            Other_Information__c = otherInformation,
+            Agent_Name__c = agentName,
+            Walk_In_Flag__c = yesNo(value(row, columnIndex, COL_WALK_IN), 'Walk-In'),
             Store_Association__c = lookups.storeId(value(row, columnIndex, COL_STORE_CODE)),
             Campaign_Attribution__c = lookups.campaignId(value(row, columnIndex, COL_CAMPAIGN)),
             Company = company,
             Industry = picklistValue(value(row, columnIndex, COL_INDUSTRY), Lead.Industry, 'Industry'),
             Title = value(row, columnIndex, COL_TITLE),
-            Website = value(row, columnIndex, COL_WEBSITE)
+            Website = value(row, columnIndex, COL_WEBSITE),
+            WA_Opt_In__c = yesNo(value(row, columnIndex, COL_WA_OPT_IN), 'WA Opt In'),
+            SMS_Opt_In__c = yesNo(value(row, columnIndex, COL_SMS_OPT_IN), 'SMS Opt In'),
+            Email_Opt_In__c = yesNo(value(row, columnIndex, COL_EMAIL_OPT_IN), 'Email Opt In'),
+            Shop_Size_in_sq_ft__c = picklistValue(
+                value(row, columnIndex, COL_SHOP_SIZE), Lead.Shop_Size_in_sq_ft__c, 'Shop Size in sq. ft.'
+            ),
+            Approximate_Investment_Budget__c = picklistValue(
+                value(row, columnIndex, COL_BUDGET), Lead.Approximate_Investment_Budget__c, 'Approximate Investment Budget'
+            ),
+            Business_Category__c = businessCategory,
+            Other_Business_Category_Information__c = otherBusinessCategory,
+            B2B_Lead__c = yesNo(value(row, columnIndex, COL_B2B_LEAD), 'B2B Lead'),
+            District__c = value(row, columnIndex, COL_DISTRICT),
+            Market_Area_Name__c = value(row, columnIndex, COL_MARKET_AREA),
+            GST_Number__c = value(row, columnIndex, COL_GST_NUMBER)
         );
+        Id ownerId = lookups.ownerId(value(row, columnIndex, COL_OWNER));
+        if (ownerId != null) {
+            leadRecord.OwnerId = ownerId;
+        }
         // A blank Company is made B2C by LeadTriggerHandler.
         if (String.isNotBlank(company)) {
             leadRecord.Business_Type__c = 'B2B';
@@ -594,22 +672,47 @@ public with sharing class LeadUploadService {
     // Store and Campaign lookups
     // =====================================================================
 
-    /** Store Codes and Campaign Names used in the file, resolved with one query each. */
+    /** Store Codes, Campaign Names and Owners used in the file, resolved with one query each. */
     private class Lookups {
         Map<String, Id> storeByCode = new Map<String, Id>();
         Map<String, Id> campaignByName = new Map<String, Id>();
+        /** Active users by 15- and 18-character Id and by lower-case Username. */
+        Map<String, Id> userByKey = new Map<String, Id>();
 
         Lookups(List<Row> rows, Map<String, Integer> columnIndex) {
             Set<String> codes = new Set<String>();
             Set<String> names = new Set<String>();
+            Set<Id> ownerIds = new Set<Id>();
+            Set<String> ownerUsernames = new Set<String>();
             for (Row row : rows) {
                 String code = value(row, columnIndex, COL_STORE_CODE);
                 String name = value(row, columnIndex, COL_CAMPAIGN);
+                String owner = value(row, columnIndex, COL_OWNER);
                 if (String.isNotBlank(code)) {
                     codes.add(code);
                 }
                 if (String.isNotBlank(name)) {
                     names.add(name);
+                }
+                if (String.isNotBlank(owner)) {
+                    Id userId = userIdOrNull(owner);
+                    if (userId != null) {
+                        ownerIds.add(userId);
+                    } else {
+                        ownerUsernames.add(owner.toLowerCase());
+                    }
+                }
+            }
+            if (!ownerIds.isEmpty() || !ownerUsernames.isEmpty()) {
+                for (User owner : [
+                    SELECT Id, Username FROM User
+                    WHERE IsActive = true AND (Id IN :ownerIds OR Username IN :ownerUsernames)
+                    WITH SYSTEM_MODE
+                ]) {
+                    String fullId = String.valueOf(owner.Id);
+                    userByKey.put(fullId, owner.Id);
+                    userByKey.put(fullId.left(15), owner.Id);
+                    userByKey.put(owner.Username.toLowerCase(), owner.Id);
                 }
             }
             if (!codes.isEmpty()) {
@@ -642,6 +745,18 @@ public with sharing class LeadUploadService {
                 throw new RowException('No Store has the Store Code "' + code + '".');
             }
             return storeId;
+        }
+
+        Id ownerId(String owner) {
+            if (String.isBlank(owner)) {
+                return null;
+            }
+            Id userId = userIdOrNull(owner);
+            Id found = userId != null ? userByKey.get(String.valueOf(userId)) : userByKey.get(owner.toLowerCase());
+            if (found == null) {
+                throw new RowException('Owner Id "' + owner + '" is not the User Id or Username of an active user.');
+            }
+            return found;
         }
 
         Id campaignId(String name) {
@@ -749,7 +864,8 @@ public with sharing class LeadUploadService {
         throw new RowException('"' + text + '" is not a valid ' + label + '. Allowed values: ' + String.join(allowed, ', ') + '.');
     }
 
-    private static Boolean walkIn(String text) {
+    /** A Yes/No column: blank is No. */
+    private static Boolean yesNo(String text, String label) {
         if (String.isBlank(text)) {
             return false;
         }
@@ -760,7 +876,19 @@ public with sharing class LeadUploadService {
         if (lowered == 'no' || lowered == 'n' || lowered == 'false' || lowered == '0') {
             return false;
         }
-        throw new RowException('Walk-In must be Yes or No.');
+        throw new RowException(label + ' must be Yes or No.');
+    }
+
+    /** The text as a User Id (15 or 18 characters, starting 005), or null when it is not one. */
+    private static Id userIdOrNull(String text) {
+        if (String.isBlank(text) || !Pattern.matches('005[a-zA-Z0-9]{12}([a-zA-Z0-9]{3})?', text)) {
+            return null;
+        }
+        try {
+            return Id.valueOf(text);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static String messageFrom(List<Database.Error> errors) {

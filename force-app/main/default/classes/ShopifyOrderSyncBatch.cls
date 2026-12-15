@@ -10,35 +10,48 @@
  * received); the older ones are Skipped as superseded. The newest record is
  * then handled:
  *
- *   - cancelled, refunded or partly refunded: Skipped. Refunds and
- *     cancellations are a later phase; an Order that already exists is not
- *     changed by such a record.
- *   - started but not paid (pending, authorized, unpaid, expired, voided):
- *     not a sale, but someone to follow up. An enquiry Case is raised for
- *     an existing customer, a Lead for a new one - once per Shopify order
- *     (the Lead or Case lands on the staging record), and nothing when an
- *     open Lead already carries the person's phone or email or the Order
- *     already exists. The same way the abandoned checkout API works.
+ *   - the Order is already Cancelled: Skipped, whatever the record says. A
+ *     cancellation is final.
  *   - older than what is already on the Order (by updated_at): Skipped.
- *   - paid or partially_paid, first time: the customer is found by the
- *     Shopify customer id on the Contact, else by the customer rules - and
- *     created, Account and Contact, when the order is the person's first
- *     contact with the shop (ShopifyCustomerSyncBatch.customerForOrder).
- *     Each line's product is found (by Shopify variant id, else by SKU; a
- *     product nowhere in Salesforce fails the whole order and nothing is
- *     saved), and one Order is created: Draft, lines added, then Activated
- *     - but only a fully paid order is Activated. A partly paid order (an
- *     advance) waits in Draft and earns nothing; the paid push activates
- *     it, and that is the moment its points are earned.
+ *   - first time, any payment status (authorized, expired, paid,
+ *     partially_paid, partially_refunded, pending, refunded, unpaid,
+ *     voided): one Order is created, carrying that payment status. The
+ *     customer is found by the Shopify customer id on the Contact, else by
+ *     the customer rules - and created, Account and Contact, when the order
+ *     is the person's first contact with the shop
+ *     (ShopifyCustomerSyncBatch.customerForOrder). Each line's product is
+ *     found (by Shopify variant id, else by SKU; a product nowhere in
+ *     Salesforce fails the whole order and nothing is saved). The Order is
+ *     saved in Draft, its lines added, and then:
+ *       paid                      -> Activated; its points are earned
+ *       cancelled (cancelled_at)  -> Cancelled, with Cancelled At and Cancel
+ *                                    Reason; it never earns
+ *       anything else             -> stays in Draft and earns nothing
  *     Amounts arrive in paise and are divided by 100 here - the only place
  *     in the whole flow that converts.
- *   - sent again: the existing Order is updated - statuses, amounts,
- *     addresses and lines (matched by Shopify line id; to add or remove a
- *     line the Order steps back to Draft and is activated again).
+ *   - sent again, not cancelled: the existing Order is updated - payment
+ *     status, amounts, addresses and lines (matched by Shopify line id; to
+ *     add or remove a line an Activated Order steps back to Draft and is
+ *     activated again). A Draft Order whose payment status becomes paid is
+ *     Activated, and that is the moment its points are earned. An Activated
+ *     Order stays Activated whatever status follows.
+ *   - sent again, cancelled: the existing Order is set to Cancelled, with
+ *     Cancelled At, Cancel Reason and the payment status sent.
  *
- * Loyalty is not this batch's business: OrderTrigger earns the points once,
+ * No Lead and no enquiry Case is raised from an order any more: every order
+ * is an Order.
+ *
+ * Loyalty is not this batch's business. OrderTrigger earns the points once,
  * the moment the Order's Payment Status is paid, and its stamp makes every
- * later save of the same Order earn nothing.
+ * later save of the same Order earn nothing. The points are held as Pending
+ * for the cancellation period (LoyaltyEngine) and released into the balance
+ * afterwards. OrderTrigger also undoes the sale: when the Order becomes
+ * Cancelled, or its Payment Status becomes refunded, the points still
+ * Pending are dropped, the points it redeemed are given back, the gift
+ * voucher it redeemed is reopened, and Last 12 Month Spend and CLV leave
+ * the order out. Points already released (a cancellation after the period)
+ * stay with the customer, and the staging record says so in Processing
+ * Error while still ending as Processed.
  *
  * The record ends as Processed (Order filled in), Skipped, or Failed
  * (Processing Error says why; nothing is created or changed for it). A
@@ -68,14 +81,17 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
     private static final String CHANNEL_SHOPIFY = 'Shopify';
     private static final String ORDER_STATUS_DRAFT = 'Draft';
     private static final String ORDER_STATUS_ACTIVATED = 'Activated';
-    /** Only a fully paid order is Activated and earns its points; a partly paid one waits in Draft. */
+    /** A cancelled Order is final: no later record changes it. */
+    private static final String ORDER_STATUS_CANCELLED = 'Cancelled';
+    /** Only a paid order is Activated and earns its points; every other status waits in Draft. */
     private static final String PAYMENT_PAID = 'paid';
-    /** The payment statuses that make a Shopify order a sale worth recording. */
+    /** The whole payment returned: with a cancellation, what undoes a sale's loyalty. */
+    private static final String PAYMENT_REFUNDED = 'refunded';
+    /** Every payment status Shopify sends; each one is a value of Order.Payment_Status__c. */
     @TestVisible
-    private static final Set<String> ELIGIBLE_STATUSES = new Set<String>{ 'paid', 'partially_paid' };
-    /** The payment statuses of an order that was started but not paid: interest to follow up, as a Lead or an enquiry Case. */
-    @TestVisible
-    private static final Set<String> INTEREST_STATUSES = new Set<String>{ 'pending', 'authorized', 'unpaid', 'expired', 'voided' };
+    private static final Set<String> PAYMENT_STATUSES = new Set<String>{
+        'authorized', 'expired', 'paid', 'partially_paid', 'partially_refunded', 'pending', 'refunded', 'unpaid', 'voided'
+    };
     private static final String HOW_TO_RETRY = ' After correcting it, set Processing Status back to New to process this record again.';
 
     /** Test only: the line with this Shopify line id cannot be saved. */
@@ -132,8 +148,9 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
     @TestVisible
     private static String pendingQuery() {
         return 'SELECT Id, Name, CreatedDate, Id__c, Name__c, Financial_Status__c, Fulfillment_Status__c, '
-            + 'Cancelled__c, Created_At__c, Confirmation_Number__c, Note__c, Pickup_In_Store__c, '
-            + 'Total_Price__c, Subtotal_Price__c, Total_Discounts__c, Tax_Price__c, Shipping_Price__c, '
+            + 'Cancelled__c, Cancelled_At__c, Cancel_Reason__c, Created_At__c, Confirmation_Number__c, Note__c, Pickup_In_Store__c, '
+            + 'Total_Price__c, Line_Items_Subtotal_Price__c, Subtotal_Price__c, Total_Discounts__c, Tax_Price__c, '
+            + 'Shipping_Price__c, Total_Duties__c, '
             + 'Total_Refunded_Amount__c, Customer__c, Email__c, Phone__c, Billing_Address__c, '
             + 'Shipping_Address__c, Line_Items__c, Discount_Applications__c, Transactions__c, '
             + 'Additional_Properties__c '
@@ -164,34 +181,23 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             Source source = sources.get(row.Id);
             Staging_Order__c result = new Staging_Order__c(Id = row.Id, Processed_At__c = System.now());
 
-            Boolean sale = ELIGIBLE_STATUSES.contains(source.financialStatus);
-            Boolean interest = INTEREST_STATUSES.contains(source.financialStatus)
-                && !prep.existingOrders.containsKey(source.shopifyId)
-                && !prep.interestRecorded.contains(source.shopifyId);
+            Order existing = prep.existingOrders.get(source.shopifyId);
 
             if (winners.get(source.shopifyId) != source) {
                 // A newer record of the same order is in this run.
                 markSkipped(result);
-            } else if (source.cancelled == true) {
-                markSkipped(result); // cancellations are a later phase (A13)
-            } else if (!sale && !interest) {
-                // Refunds are a later phase (A13); interest already followed
-                // up, or the order is already a sale.
-                markSkipped(result);
+            } else if (existing != null && existing.Status == ORDER_STATUS_CANCELLED) {
+                markSkipped(result); // a cancellation is final (A26)
             } else {
                 Savepoint beforeRow = Database.setSavepoint();
                 try {
-                    if (sale) {
-                        Id orderId = apply(source, prep);
-                        if (orderId == null) {
-                            markSkipped(result); // older than what the Order already carries (S9)
-                        } else {
-                            result.Processing_Status__c = STATUS_PROCESSED;
-                            result.Processing_Error__c = null;
-                            result.Order__c = orderId;
-                        }
+                    Id orderId = apply(source, existing, prep);
+                    if (orderId == null) {
+                        markSkipped(result); // older than what the Order already carries (S9)
                     } else {
-                        recordInterest(source, result);
+                        result.Processing_Status__c = STATUS_PROCESSED;
+                        result.Processing_Error__c = existing == null ? null : pointsKeptNote(source, orderId);
+                        result.Order__c = orderId;
                     }
                 } catch (SyncException e) {
                     Database.rollback(beforeRow);
@@ -211,6 +217,26 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         System.debug('ShopifyOrderSyncBatch completed.');
     }
 
+    /**
+     * A cancellation or full refund that arrives after the cancellation
+     * period finds the order's points already released. They are left with
+     * the customer (A35), and the record - Processed all the same - says so
+     * in Processing Error. Null in every other case.
+     */
+    private static String pointsKeptNote(Source source, Id orderId) {
+        Boolean undone = source.cancelled == true || source.financialStatus == PAYMENT_REFUNDED;
+        if (!undone) {
+            return null;
+        }
+        Integer kept = LoyaltyEngine.pointsKept(new Set<Id>{ orderId }).get(orderId);
+        if (kept == null || kept == 0) {
+            return null;
+        }
+        return 'Not an error: the Order was ' + (source.cancelled == true ? 'cancelled' : 'refunded')
+            + ' after the cancellation period had passed. The ' + kept + ' loyalty points it earned had already been '
+            + 'released to the customer, so they were NOT rolled back. Points and a gift voucher redeemed on the order were given back.';
+    }
+
     private static void markSkipped(Staging_Order__c result) {
         result.Processing_Status__c = STATUS_SKIPPED;
         result.Processing_Error__c = null;
@@ -227,18 +253,59 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
     // One staging order
     // =====================================================================
 
-    /** Creates or updates the Order. Null means the record is older than what is already applied. */
-    private static Id apply(Source source, Prep prep) {
-        Order existing = prep.existingOrders.get(source.shopifyId);
-
-        if (existing != null) {
-            if (source.updatedAt != null && existing.Shopify_Updated_At__c != null
-                && source.updatedAt <= existing.Shopify_Updated_At__c) {
-                return null; // an older (or the same) version of what the Order already carries
-            }
-            return applyToExisting(source, existing, prep);
+    /**
+     * Creates the Order, brings the existing one up to date, or cancels it.
+     * Null means the record is older than what the Order already carries.
+     */
+    private static Id apply(Source source, Order existing, Prep prep) {
+        if (!PAYMENT_STATUSES.contains(source.financialStatus)) {
+            throw new SyncException(
+                (source.financialStatus == null
+                    ? 'The order has no payment status (financial_status)'
+                    : 'The payment status "' + source.financialStatus + '" is not one of the payment statuses of an Order')
+                + ', so it cannot be saved as an Order.' + HOW_TO_RETRY
+            );
         }
-        return createOrder(source, prep);
+        if (existing == null) {
+            return createOrder(source, prep);
+        }
+        if (source.updatedAt != null && existing.Shopify_Updated_At__c != null
+            && source.updatedAt <= existing.Shopify_Updated_At__c) {
+            return null; // an older (or the same) version of what the Order already carries
+        }
+        return source.cancelled == true
+            ? cancelOrder(source, existing)
+            : applyToExisting(source, existing, prep);
+    }
+
+    // ---------------------------------------------------------------------
+    // Cancelled in Shopify (A26): the existing Order is cancelled
+    // ---------------------------------------------------------------------
+
+    /**
+     * Sets the existing Order to Cancelled with Shopify's cancelled_at,
+     * cancel_reason, payment status and refunded amount. Its other amounts
+     * and its lines are kept as the bill was. Everything that follows -
+     * points taken back, points redeemed given back, the voucher reopened,
+     * spend and CLV corrected - happens in OrderTrigger on this save, so a
+     * refusal there fails the record and rolls the cancellation back.
+     *
+     * An Order that never earned (still in Draft, never paid) has nothing
+     * to reverse: it is only set to Cancelled. A record that says paid and
+     * cancelled at once does not earn either: OrderTrigger never earns on a
+     * Cancelled Order.
+     */
+    private static Id cancelOrder(Source source, Order existing) {
+        save(new Order(
+            Id = existing.Id,
+            Status = ORDER_STATUS_CANCELLED,
+            Cancelled_At__c = source.cancelledAt(),
+            Cancel_Reason__c = source.row.Cancel_Reason__c,
+            Payment_Status__c = source.financialStatus,
+            Total_Refunded_Amount__c = rupees(source.row.Total_Refunded_Amount__c),
+            Shopify_Updated_At__c = source.updatedAt != null ? source.updatedAt : existing.Shopify_Updated_At__c
+        ), false, 'Order');
+        return existing.Id;
     }
 
     // ---------------------------------------------------------------------
@@ -249,7 +316,7 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         Buyer buyer = prep.buyerFor(source);
         List<Line> lines = source.lines(prep);
         if (lines.isEmpty()) {
-            throw new SyncException('The order has no line with a quantity above zero, and an Order cannot be activated without a product.' + HOW_TO_RETRY);
+            throw new SyncException('The order has no line with a quantity above zero, and an Order cannot be saved without a product.' + HOW_TO_RETRY);
         }
 
         Order orderRecord = new Order(
@@ -266,6 +333,13 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             orderRecord.RecordTypeId = prep.orderRecordTypeId;
         }
         source.applyHeader(orderRecord);
+        if (source.cancelled == true) {
+            // Carried from the first save: OrderTrigger never earns on an
+            // Order that carries Cancelled At, so an order that arrives paid
+            // and cancelled does not earn points only to lose them again.
+            orderRecord.Cancelled_At__c = source.cancelledAt();
+            orderRecord.Cancel_Reason__c = source.row.Cancel_Reason__c;
+        }
 
         save(orderRecord, true, 'Order');
 
@@ -275,10 +349,14 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         }
         save(records, true, 'Order Product');
 
-        // Only a fully paid order is a completed sale (A25). A partly paid
-        // one - an advance - stays in Draft and earns nothing until the
-        // paid push activates it.
-        if (source.financialStatus == PAYMENT_PAID) {
+        // An order cancelled before it ever reached Salesforce is kept as a
+        // Cancelled Order, so the customer's history is complete (A32).
+        // Otherwise only a paid order is a completed sale (A25): every
+        // other status stays in Draft and earns nothing until the paid
+        // push activates it.
+        if (source.cancelled == true) {
+            save(new Order(Id = orderRecord.Id, Status = ORDER_STATUS_CANCELLED), false, 'Order');
+        } else if (source.financialStatus == PAYMENT_PAID) {
             save(new Order(Id = orderRecord.Id, Status = ORDER_STATUS_ACTIVATED), false, 'Order');
         }
         return orderRecord.Id;
@@ -320,8 +398,8 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         toDelete.addAll(currentByLineId.values());
 
         // Adding or removing a product needs the Order back in Draft for a
-        // moment; quantity and price changes do not, and a Draft order (a
-        // partly paid advance, A25) takes every line change as it is.
+        // moment; quantity and price changes do not, and a Draft order (one
+        // not paid yet, A25) takes every line change as it is.
         Boolean stepsBack = existing.Status == ORDER_STATUS_ACTIVATED
             && (!toInsert.isEmpty() || !toDelete.isEmpty());
         if (stepsBack) {
@@ -335,11 +413,12 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
 
         // The header, brought up to date in one save. The Order ends
         // Activated when this push says paid, or when it was Activated
-        // already - an Activated sale is never stepped back by a later
-        // record (only the refund phase will undo sales). A partly paid
-        // order staying partly paid stays in Draft. A partly paid order
-        // becoming paid is Activated and earns its loyalty points on this
-        // save, through OrderTrigger.
+        // already - an Activated sale is never stepped back to Draft by a
+        // later record; a refund only changes its payment status. An
+        // order not paid yet stays in Draft. A Draft order becoming paid is
+        // Activated and earns its loyalty points on this save, and a paid
+        // order becoming refunded has them taken back on this save - both
+        // through OrderTrigger.
         Boolean endsActivated = source.financialStatus == PAYMENT_PAID
             || existing.Status == ORDER_STATUS_ACTIVATED;
         Order changes = new Order(Id = existing.Id);
@@ -349,131 +428,6 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         }
         save(changes, false, 'Order');
         return existing.Id;
-    }
-
-    // =====================================================================
-    // Started but not paid (B10): a Lead or an enquiry Case to follow up
-    // =====================================================================
-
-    /**
-     * An order that was started but never paid is not a sale, but it is
-     * someone to follow up. For an existing customer an enquiry Case is
-     * raised; for a new one a Lead - and when an open Lead already carries
-     * the person's phone or email, that Lead already asks for the follow-up
-     * and nothing more is created. The same choices the abandoned checkout
-     * API makes (ShreeHariCheckoutRestResource).
-     */
-    private static void recordInterest(Source source, Staging_Order__c result) {
-        Lead record = source.interestLead();
-
-        Set<String> phones = new Set<String>(LeadTriggerHandler.phonesOf(record));
-        Set<String> emails = String.isBlank(record.Email) ? new Set<String>() : new Set<String>{ record.Email };
-        Map<String, LeadTriggerHandler.Customer> customers = LeadTriggerHandler.findCustomers(phones, emails);
-        Map<String, Lead> openLeads = LeadTriggerHandler.findOpenLeads(phones, emails);
-
-        LeadTriggerHandler.Customer match = bestMatch(record, customers);
-        if (match != null) {
-            result.Case__c = raiseEnquiry(source, record, match);
-            result.Processing_Status__c = STATUS_PROCESSED;
-            result.Processing_Error__c = null;
-            return;
-        }
-        for (String key : LeadTriggerHandler.matchKeysOf(record)) {
-            if (openLeads.containsKey(key)) {
-                markSkipped(result); // an open Lead already asks for the follow-up
-                return;
-            }
-        }
-        insertInterestLead(record);
-        result.Lead__c = record.Id;
-        result.Processing_Status__c = STATUS_PROCESSED;
-        result.Processing_Error__c = null;
-    }
-
-    /**
-     * The best customer match among the person's details, as the abandoned
-     * checkout API chooses it: an Account with its Contact, then an Account
-     * alone (it is given a Contact), then a Contact without an Account (it
-     * is given an Account). Null for a new person.
-     */
-    private static LeadTriggerHandler.Customer bestMatch(Lead record, Map<String, LeadTriggerHandler.Customer> customers) {
-        LeadTriggerHandler.Customer accountOnly;
-        LeadTriggerHandler.Customer contactOnly;
-        for (String key : LeadTriggerHandler.matchKeysOf(record)) {
-            LeadTriggerHandler.Customer match = customers.get(key);
-            if (match == null) {
-                continue;
-            }
-            if (match.accountId != null && match.contactId != null) {
-                return match;
-            }
-            if (match.accountId != null && accountOnly == null) {
-                accountOnly = match;
-            }
-            if (match.accountId == null && contactOnly == null) {
-                contactOnly = match;
-            }
-        }
-        return accountOnly != null ? accountOnly : contactOnly;
-    }
-
-    /**
-     * The enquiry Case for an existing customer, filled as on the New Lead
-     * screen (LeadUploadService.enquiryFor). A customer that is only a
-     * Contact is given an Account first; one that is only an Account is
-     * given a Contact, carrying the order's Shopify customer id.
-     */
-    private static Id raiseEnquiry(Source source, Lead record, LeadTriggerHandler.Customer customer) {
-        if (customer.accountId == null) {
-            Map<Integer, String> failures = LeadTriggerHandler.createCustomerAccounts(
-                new List<Lead>{ record },
-                new List<LeadTriggerHandler.Customer>{ customer }
-            );
-            if (!failures.isEmpty()) {
-                throw new SyncException('The customer\'s Account could not be created: ' + failures.get(0) + HOW_TO_RETRY);
-            }
-        }
-        if (customer.contactId == null) {
-            Contact person = new Contact(
-                AccountId = customer.accountId,
-                FirstName = record.FirstName,
-                LastName = record.LastName,
-                Phone = record.Phone,
-                Email = record.Email,
-                LeadSource = CHANNEL_SHOPIFY,
-                Shopify_Customer_Id__c = source.customerId
-            );
-            if (customer.ownerId != null) {
-                person.OwnerId = customer.ownerId;
-            }
-            Database.DMLOptions options = new Database.DMLOptions();
-            options.optAllOrNone = true;
-            // The customer is already known: the platform's duplicate alerts must not stop it.
-            options.DuplicateRuleHeader.allowSave = true;
-            try {
-                Database.insert(person, options, AccessLevel.SYSTEM_MODE);
-            } catch (DmlException e) {
-                throw new SyncException('The customer\'s Contact could not be created: ' + e.getDmlMessage(0) + HOW_TO_RETRY);
-            }
-            customer.contactId = person.Id;
-        }
-        Case enquiry = LeadUploadService.enquiryFor(record, customer);
-        save(enquiry, true, 'enquiry Case');
-        return enquiry.Id;
-    }
-
-    /** Inserts the Lead, letting the active assignment rule route it, as the website APIs do. */
-    private static void insertInterestLead(Lead record) {
-        Database.DMLOptions options = new Database.DMLOptions();
-        options.optAllOrNone = true;
-        if (ShreeHariLeadRestResource.hasActiveLeadAssignmentRule()) {
-            options.assignmentRuleHeader.useDefaultRule = true;
-        }
-        try {
-            Database.insert(record, options, AccessLevel.SYSTEM_MODE);
-        } catch (DmlException e) {
-            throw new SyncException('The Lead could not be saved: ' + e.getDmlMessage(0) + HOW_TO_RETRY);
-        }
     }
 
     // =====================================================================
@@ -516,8 +470,6 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
 
     private class Prep {
         public Map<String, Order> existingOrders = new Map<String, Order>();
-        /** The Shopify order ids whose interest is already a Lead or a Case, on an earlier staging record. */
-        public Set<String> interestRecorded = new Set<String>();
         private Map<Id, List<OrderItem>> itemsByOrder = new Map<Id, List<OrderItem>>();
         private Map<String, Contact> contactsByShopifyId = new Map<String, Contact>();
         public Map<String, Product2> productsByVariantId = new Map<String, Product2>();
@@ -530,7 +482,6 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         public Prep(List<Source> winners) {
             Set<String> orderIds = new Set<String>();
             Set<String> customerIds = new Set<String>();
-            Set<String> interestIds = new Set<String>();
             Set<String> variantIds = new Set<String>();
             Set<String> skus = new Set<String>();
 
@@ -539,12 +490,6 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
                 if (source.customerId != null) {
                     customerIds.add(source.customerId);
                 }
-                if (source.cancelled != true && INTEREST_STATUSES.contains(source.financialStatus)) {
-                    // Every form the same id may have been stored under.
-                    interestIds.add(source.row.Id__c);
-                    interestIds.add(source.shopifyId);
-                    interestIds.add('gid://shopify/Order/' + source.shopifyId);
-                }
                 for (Line line : source.parsedLines) {
                     if (line.variantId != null) {
                         variantIds.add(line.variantId);
@@ -552,16 +497,6 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
                     if (line.sku != null) {
                         skus.add(line.sku);
                     }
-                }
-            }
-
-            if (!interestIds.isEmpty()) {
-                for (Staging_Order__c earlier : [
-                    SELECT Id__c FROM Staging_Order__c
-                    WHERE Id__c IN :interestIds AND (Lead__c != null OR Case__c != null)
-                    WITH SYSTEM_MODE
-                ]) {
-                    interestRecorded.add(shopifyIdOf(earlier.Id__c));
                 }
             }
 
@@ -809,6 +744,11 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             return String.valueOf(row.Id).compareTo(String.valueOf(other.row.Id)) > 0;
         }
 
+        /** When Shopify cancelled the order; the time of this run when it sent none. */
+        public Datetime cancelledAt() {
+            return row.Cancelled_At__c != null ? row.Cancelled_At__c : System.now();
+        }
+
         /** When the customer bought: created_at, else when Salesforce received the record (O-04, O-05). */
         public Datetime purchaseDate() {
             return row.Created_At__c != null ? row.Created_At__c : row.CreatedDate;
@@ -830,61 +770,6 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
                 Default_Address__c = defaultAddress,
                 Tags__c = customerTags
             );
-        }
-
-        /**
-         * The Lead raised for an order that was started but not paid (B10),
-         * named like the abandoned checkout: the first name alone becomes
-         * the Last Name, and with no name at all the phone number does.
-         */
-        public Lead interestLead() {
-            if (phone == null && email == null) {
-                throw new SyncException(
-                    'The order was not paid and has no phone and no email, so no one can be followed up for it.' + HOW_TO_RETRY
-                );
-            }
-            String first = firstName;
-            String last = lastName;
-            if (last == null) {
-                last = first != null ? first : phone;
-                first = null;
-            }
-            if (last == null) {
-                throw new SyncException(
-                    'The order was not paid and has no customer name and no phone, so the follow-up Lead cannot be named.' + HOW_TO_RETRY
-                );
-            }
-
-            Lead record = new Lead(
-                FirstName = first == null ? null : first.left(40),
-                LastName = last.left(80),
-                Phone = phone,
-                Email = email,
-                LeadSource = CHANNEL_SHOPIFY,
-                Status = 'New',
-                Description = interestDescription()
-            );
-            Object billing = parse(row.Billing_Address__c);
-            if (billing instanceof Map<String, Object>) {
-                new ShopifyCustomerSyncBatch.Address((Map<String, Object>) billing).applyTo(record, '');
-            }
-            return record;
-        }
-
-        /** What the order was about: its name, its payment status and the product titles. */
-        private String interestDescription() {
-            List<String> titles = new List<String>();
-            for (Line line : parsedLines) {
-                if (line.title != null && !titles.contains(line.title)) {
-                    titles.add(line.title);
-                }
-            }
-            String name = row.Name__c != null ? row.Name__c : shopifyId;
-            String about = 'Shopify order ' + name + ', payment ' + financialStatus + '.';
-            if (!titles.isEmpty()) {
-                about += ' Products: ' + String.join(titles, ', ') + '.';
-            }
-            return about.left(32000);
         }
 
         /** The lines that were sold: one per entry of line_items with a quantity above zero (O-44). */
@@ -915,10 +800,14 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             orderRecord.Pickup_In_Store__c = row.Pickup_In_Store__c == true;
             orderRecord.Shopify_Updated_At__c = updatedAt;
             orderRecord.Bill_Amount__c = rupees(row.Total_Price__c);
+            // What the total is made of: the products, less the discounts,
+            // plus shipping and duties; tax is reported alongside.
+            orderRecord.Line_Items_Subtotal_Price__c = rupees(row.Line_Items_Subtotal_Price__c);
             orderRecord.Subtotal_Price__c = rupees(row.Subtotal_Price__c);
             orderRecord.Total_Discounts__c = rupees(row.Total_Discounts__c);
             orderRecord.Tax_Price__c = rupees(row.Tax_Price__c);
             orderRecord.Shipping_Price__c = rupees(row.Shipping_Price__c);
+            orderRecord.Total_Duties__c = rupees(row.Total_Duties__c);
             orderRecord.Total_Refunded_Amount__c = rupees(row.Total_Refunded_Amount__c);
             orderRecord.Discount_Codes__c = discountCodes();
             orderRecord.Payment_Gateway__c = gateways();

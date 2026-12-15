@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Is_Merged__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Set by the Merge Leads button: this Lead was merged into the Lead in Merged Into. A merged Lead is Unqualified, so it no longer counts as an open Lead in duplicate checks.</description>
+    <inlineHelpText>Ticked when this Lead was merged into another Lead with the Merge Leads button.</inlineHelpText>
+    <label>Is Merged</label>
+    <trackFeedHistory>false</trackFeedHistory>
+    <trackHistory>false</trackHistory>
+    <type>Checkbox</type>
+</CustomField>

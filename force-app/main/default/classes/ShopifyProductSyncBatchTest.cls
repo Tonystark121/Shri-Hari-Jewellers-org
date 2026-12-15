@@ -63,7 +63,7 @@ private class ShopifyProductSyncBatchTest {
                    Shopify_Variant_Id__c, Shopify_Product_Id__c, Shopify_Product_Title__c, Purity__c, Size__c,
                    Length__c, Variant_Options__c, Weight__c, Weight_Unit__c, Net_Weight__c, Compare_At_Price__c,
                    Shopify_Tags__c, Shopify_Product_Type__c, Vendor__c, Collections__c, Barcode__c, Handle__c,
-                   Shopify_Updated_At__c
+                   Shopify_Updated_At__c, Family, Type
             FROM Product2 WITH SYSTEM_MODE ORDER BY CreatedDate, Id
         ];
     }
@@ -87,6 +87,220 @@ private class ShopifyProductSyncBatchTest {
     }
 
     // =====================================================================
+    // Product Family and Product Type
+    // =====================================================================
+
+    /**
+     * Every Product is a Base product, and its Family is the family of the
+     * Shopify product type in the Product Family Mapping: all variants of
+     * one product share it. A type that is not mapped, or no type, is Other.
+     */
+    @IsTest
+    static void familyAndTypeComeFromTheShopifyProductType() {
+        Staging_Product__c pendant = product('9800000000001', 'Double Heart Chain Pendant', 120000);
+        pendant.Product_Type__c = 'Chain Pendant';
+        send(pendant, 2);
+        Staging_Product__c lowerCase = product('9800000000002', 'Gold Kada', 300000);
+        lowerCase.Product_Type__c = '  kada ';
+        send(lowerCase, 1);
+        Staging_Product__c unmapped = product('9800000000003', 'Tie Pin', 50000);
+        unmapped.Product_Type__c = 'Tie Pin';
+        send(unmapped, 1);
+        Staging_Product__c untyped = product('9800000000004', 'Untyped Piece', 50000);
+        send(untyped, 1);
+        send(new List<Staging_Product_Variant__c>{
+            variant(pendant.Id, '59800000000011', 'Yellow Gold / 16 inch', 'FAM-PEN-16', 120000),
+            variant(pendant.Id, '59800000000012', 'Yellow Gold / 18 inch', 'FAM-PEN-18', 125000),
+            variant(lowerCase.Id, '59800000000021', 'Default Title', 'FAM-KADA', 300000),
+            variant(unmapped.Id, '59800000000031', 'Default Title', 'FAM-TIE', 50000),
+            variant(untyped.Id, '59800000000041', 'Default Title', 'FAM-NONE', 50000)
+        });
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        for (String variantId : new List<String>{ '59800000000011', '59800000000012' }) {
+            Product2 record = productOfVariant(variantId);
+            Assert.areEqual('Pendants', record.Family, 'Chain Pendant is a Pendant, on every variant');
+            Assert.areEqual('Base', record.Type, 'A single sellable item');
+            Assert.areEqual('Chain Pendant', record.Shopify_Product_Type__c, 'The exact Shopify type is kept');
+        }
+        Assert.areEqual('Bangles & Kadas', productOfVariant('59800000000021').Family, 'Matched ignoring case and spaces');
+        Assert.areEqual('Other', productOfVariant('59800000000031').Family, 'A type with no mapping');
+        Assert.areEqual('Other', productOfVariant('59800000000041').Family, 'No type sent');
+        Assert.areEqual('Base', productOfVariant('59800000000041').Type);
+    }
+
+    /** A later push with another type moves the Family; a push without variants refreshes it on the variant Products too. */
+    @IsTest
+    static void aChangedTypeMovesTheFamily() {
+        Staging_Product__c first = product('9800000000005', 'Pearl Strand', 90000);
+        first.Product_Type__c = 'Single Strand Pearl';
+        first.Additional_Properties__c = '{"updated_at":"2026-12-01T05:00:00Z"}';
+        send(first, 1);
+        send(new List<Staging_Product_Variant__c>{ variant(first.Id, '59800000000051', 'Default Title', 'FAM-PEARL', 90000) });
+        process();
+        Assert.areEqual('Necklaces', productOfVariant('59800000000051').Family);
+
+        Test.startTest();
+        Staging_Product__c again = product('9800000000005', 'Pearl Strand', 90000);
+        again.Product_Type__c = 'Bracelet';
+        again.Additional_Properties__c = '{"updated_at":"2026-12-02T05:00:00Z"}';
+        send(again, 1);
+        process();
+        Test.stopTest();
+
+        assertProcessed(again.Id);
+        Assert.areEqual('Bracelets', productOfVariant('59800000000051').Family, 'Follows the latest Shopify type');
+        Assert.areEqual('Bracelet', productOfVariant('59800000000051').Shopify_Product_Type__c);
+    }
+
+    /** An existing Product linked by SKU gets its Family, but its Product Type is left as it is: Salesforce allows it only on a new Product. */
+    @IsTest
+    static void aLinkedProductKeepsItsTypeButGetsItsFamily() {
+        Product2 existing = new Product2(Name = 'Store Bangle', IsActive = true, StockKeepingUnit = 'FAM-LINK-1');
+        insert as system existing;
+        Staging_Product__c row = product('9800000000006', 'Store Bangle', 200000);
+        row.Product_Type__c = 'Bangle';
+        send(row, 1);
+        send(new List<Staging_Product_Variant__c>{ variant(row.Id, '59800000000061', 'Default Title', 'FAM-LINK-1', 200000) });
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        assertProcessed(row.Id);
+        Product2 linked = [SELECT Family, Type, Shopify_Variant_Id__c FROM Product2 WHERE Id = :existing.Id WITH SYSTEM_MODE];
+        Assert.areEqual('59800000000061', linked.Shopify_Variant_Id__c, 'Linked to the Shopify variant');
+        Assert.areEqual('Bangles & Kadas', linked.Family, 'The Family follows Shopify');
+        Assert.isNull(linked.Type, 'The type it was created with is kept');
+    }
+
+    /** The mapping rule on its own. */
+    @IsTest
+    static void familyForRule() {
+        Assert.areEqual('Pendants', ShopifyProductSyncBatch.familyFor('Chain & Pendant'));
+        Assert.areEqual('Waist, Arm & Anklet', ShopifyProductSyncBatch.familyFor('ANKLET'));
+        Assert.areEqual('Earrings', ShopifyProductSyncBatch.familyFor(' J-Hoop Earrings '));
+        Assert.areEqual('Hair & Head', ShopifyProductSyncBatch.familyFor('Passa'));
+        Assert.areEqual('Bangles & Kadas', ShopifyProductSyncBatch.familyFor('Mantasha'));
+        Assert.areEqual('Mangalsutra', ShopifyProductSyncBatch.familyFor('Mangalsutra Set'));
+        Assert.areEqual('Other', ShopifyProductSyncBatch.familyFor('Tie Pin'));
+        Assert.areEqual('Other', ShopifyProductSyncBatch.familyFor(null));
+        Assert.areEqual('Other', ShopifyProductSyncBatch.familyFor('   '));
+    }
+
+    /** Every family the batch can write is a value of the standard Product Family picklist. */
+    @IsTest
+    static void everyFamilyIsAProductFamilyValue() {
+        Set<String> picklist = new Set<String>();
+        for (Schema.PicklistEntry entry : Product2.Family.getDescribe().getPicklistValues()) {
+            if (entry.isActive()) {
+                picklist.add(entry.getValue());
+            }
+        }
+        Set<String> written = new Set<String>(ShopifyProductSyncBatch.TYPES_BY_FAMILY.keySet());
+        written.add(ShopifyProductSyncBatch.FAMILY_OTHER);
+        for (String family : written) {
+            Assert.isTrue(picklist.contains(family), 'Not a Product Family value: ' + family);
+        }
+    }
+
+    // =====================================================================
+    // Gift cards: held back for now
+    // =====================================================================
+
+    /**
+     * A gift card - Shopify's gift_card? flag, or a Product Type containing
+     * "gift" in any case - is Skipped: no Product, no price, variants left
+     * unlinked. A regular product in the same run is processed as usual.
+     */
+    @IsTest
+    static void giftCardsAreSkipped() {
+        Staging_Product__c flagged = product('9700000000001', 'Digital Gift Card', 100000);
+        flagged.Gift_Card__c = true;
+        send(flagged, 1);
+        Staging_Product__c voucher = product('9700000000002', 'Gift Voucher - GV1101', 110100);
+        voucher.Product_Type__c = 'Gift Voucher';
+        send(voucher, 1);
+        Staging_Product__c lowerCase = product('9700000000003', 'Surprise Gift', 0);
+        lowerCase.Product_Type__c = 'surprise GIFT';
+        send(lowerCase, 1);
+        Staging_Product__c ring = product('9700000000004', 'Gold Ring', 500000);
+        ring.Product_Type__c = 'Finger Ring';
+        send(ring, 1);
+
+        Staging_Product_Variant__c voucherVariant = variant(voucher.Id, '59700000000002', 'Default Title', 'GV1101', 110100);
+        send(new List<Staging_Product_Variant__c>{
+            variant(flagged.Id, '59700000000001', 'Default Title', 'GC-DIGI', 100000),
+            voucherVariant,
+            variant(lowerCase.Id, '59700000000003', 'Default Title', 'GIFT', 0),
+            variant(ring.Id, '59700000000004', 'Default Title', 'RING-1', 500000)
+        });
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        for (Staging_Product__c row : new List<Staging_Product__c>{ flagged, voucher, lowerCase }) {
+            Staging_Product__c done = result(row.Id);
+            Assert.areEqual('Skipped', done.Processing_Status__c, 'A gift card is held back');
+            Assert.isNull(done.Processing_Error__c, 'A skip is not an error');
+            Assert.isNotNull(done.Processed_At__c, 'But it is stamped');
+        }
+        Assert.isNull(productOfVariant('59700000000001'), 'No Product for the flagged gift card');
+        Assert.isNull(productOfVariant('59700000000002'), 'No Product for the Gift Voucher');
+        Assert.isNull(productOfVariant('59700000000003'), 'No Product for the gift, whatever the case of its type');
+        Assert.isNull(
+            [SELECT Salesforce_Product__c FROM Staging_Product_Variant__c WHERE Id = :voucherVariant.Id WITH SYSTEM_MODE].Salesforce_Product__c,
+            'Its variant is left unlinked'
+        );
+
+        assertProcessed(ring.Id);
+        Assert.isNotNull(productOfVariant('59700000000004'), 'A regular product in the same run is processed');
+        Assert.areEqual(1, products().size(), 'Only the ring became a Product');
+    }
+
+    /** A gift product already in Salesforce is left exactly as it is: the skip creates and changes nothing. */
+    @IsTest
+    static void anExistingGiftProductIsLeftAsItIs() {
+        Product2 existing = new Product2(
+            Name = 'Surprise Gift', IsActive = false, StockKeepingUnit = 'GIFT-EXIST',
+            Shopify_Variant_Id__c = '59700000000010', Shopify_Product_Id__c = '9700000000010'
+        );
+        insert as system existing;
+        Staging_Product__c row = product('9700000000010', 'Surprise Gift Renamed', 99900);
+        row.Product_Type__c = 'Gift';
+        row.Additional_Properties__c = '{"status":"active"}';
+        send(row, 1);
+        send(new List<Staging_Product_Variant__c>{ variant(row.Id, '59700000000010', 'Default Title', 'GIFT-EXIST', 99900) });
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Skipped', result(row.Id).Processing_Status__c);
+        Product2 after = [SELECT Name, IsActive FROM Product2 WHERE Id = :existing.Id WITH SYSTEM_MODE];
+        Assert.areEqual('Surprise Gift', after.Name, 'Not renamed');
+        Assert.isFalse(after.IsActive, 'Not reactivated');
+        Assert.areEqual(0, [SELECT COUNT() FROM PricebookEntry WHERE Product2Id = :existing.Id WITH SYSTEM_MODE], 'No price added');
+    }
+
+    /** The rule itself: the flag, or "gift" anywhere in the Product Type, in any case; nothing else. */
+    @IsTest
+    static void giftCardRule() {
+        Assert.isTrue(ShopifyProductSyncBatch.isGiftCard(new Staging_Product__c(Gift_Card__c = true)), 'The Shopify flag');
+        Assert.isTrue(ShopifyProductSyncBatch.isGiftCard(new Staging_Product__c(Product_Type__c = 'Gift Voucher')));
+        Assert.isTrue(ShopifyProductSyncBatch.isGiftCard(new Staging_Product__c(Product_Type__c = 'Gift')));
+        Assert.isTrue(ShopifyProductSyncBatch.isGiftCard(new Staging_Product__c(Product_Type__c = 'e-GIFT card')));
+        Assert.isFalse(ShopifyProductSyncBatch.isGiftCard(new Staging_Product__c(Product_Type__c = 'Finger Ring')));
+        Assert.isFalse(ShopifyProductSyncBatch.isGiftCard(new Staging_Product__c(Gift_Card__c = false)), 'No flag, no type');
+        Assert.isFalse(ShopifyProductSyncBatch.isGiftCard(new Staging_Product__c(Title__c = 'Gift Box Pendant', Product_Type__c = 'Pendant')),
+            'Only the type and the flag count, not the title');
+    }
+
+    // =====================================================================
     // Product with variants
     // =====================================================================
 
@@ -103,7 +317,7 @@ private class ShopifyProductSyncBatchTest {
         row.Additional_Properties__c = '{"updated_at":"2026-07-08T20:21:06Z","status":"active","total_inventory":5}';
         send(row, 2);
 
-        Staging_Product_Variant__c first = variant(row.Id, '45120398417025', '22K / 16 inch', 'NK-KUN-22K-16', 12500000);
+        Staging_Product_Variant__c first = variant(row.Id, '45120398417091', '22K / 16 inch', 'UT-NK-KUN-22K-16', 12500000);
         first.Compare_At_Price__c = 13200000;
         first.Inventory_Quantity__c = 3;
         first.Barcode__c = '8901234567890';
@@ -112,7 +326,7 @@ private class ShopifyProductSyncBatchTest {
         first.Weight_Unit__c = 'g';
         first.Metafields__c = '{"custom":{"net_weight":38.85}}';
         first.Image__c = '{"id":2,"src":"https://cdn.shopify.com/files/variant-16.jpg"}';
-        Staging_Product_Variant__c second = variant(row.Id, '45120398449793', '22K / 18 inch', 'NK-KUN-22K-18', 13800000);
+        Staging_Product_Variant__c second = variant(row.Id, '45120398449793', '22K / 18 inch', 'UT-NK-KUN-22K-18', 13800000);
         second.Inventory_Quantity__c = 2;
         second.Options_With_Values__c = '[{"name":"purity","value":"22K"},{"name":"LENGTH","value":"18 inch"},{"name":"Size","value":"M"},{"name":"Finish","value":"Matte"}]';
         second.Metafields__c = '{"custom":{"net_weight":{"type":"number_decimal","value":"41.1"}}}';
@@ -125,10 +339,10 @@ private class ShopifyProductSyncBatchTest {
         assertProcessed(row.Id);
         Assert.areEqual(2, products().size());
 
-        Product2 sixteen = productOfVariant('45120398417025');
+        Product2 sixteen = productOfVariant('45120398417091');
         Assert.areEqual('22K Gold Kundan Necklace - 22K / 16 inch', sixteen.Name);
-        Assert.areEqual('NK-KUN-22K-16', sixteen.StockKeepingUnit);
-        Assert.areEqual('NK-KUN-22K-16', sixteen.ProductCode);
+        Assert.areEqual('UT-NK-KUN-22K-16', sixteen.StockKeepingUnit);
+        Assert.areEqual('UT-NK-KUN-22K-16', sixteen.ProductCode);
         Assert.isTrue(sixteen.IsActive);
         Assert.areEqual('8412036579457', sixteen.Shopify_Product_Id__c);
         Assert.areEqual('22K Gold Kundan Necklace', sixteen.Shopify_Product_Title__c);

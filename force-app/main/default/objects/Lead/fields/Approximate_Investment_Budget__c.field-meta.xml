@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Approximate_Investment_Budget__c</fullName>
+    <label>Approximate Investment Budget</label>
+    <required>false</required>
+    <trackFeedHistory>false</trackFeedHistory>
+    <trackHistory>false</trackHistory>
+    <type>Picklist</type>
+    <valueSet>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>Below 1 Lakh</fullName>
+                <default>false</default>
+                <label>Below 1 Lakh</label>
+            </value>
+            <value>
+                <fullName>1 - 3 Lakh</fullName>
+                <default>false</default>
+                <label>1 - 3 Lakh</label>
+            </value>
+            <value>
+                <fullName>3 - 5 Lakh</fullName>
+                <default>false</default>
+                <label>3 - 5 Lakh</label>
+            </value>
+            <value>
+                <fullName>Above 5 Lakh</fullName>
+                <default>false</default>
+                <label>Above 5 Lakh</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+</CustomField>

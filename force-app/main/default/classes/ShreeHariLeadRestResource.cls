@@ -14,6 +14,8 @@
  *     required; phone must be 10 digits (a leading +91 or 91, spaces and
  *     dashes are fine) and is saved exactly as sent; whatsappNumber is
  *     optional and follows the same rule;
+ *   - agentName is required when leadSource is Field Sales and saved only
+ *     then;
  *   - a blank company makes the Lead B2C (LeadTriggerHandler assigns
  *     "<Name> B2C (<Lead Number>)"); a company makes it B2B. businessType in
  *     the payload is ignored;
@@ -56,6 +58,8 @@ global with sharing class ShreeHariLeadRestResource {
     private static final String BUSINESS_TYPE_B2B = 'B2B';
     @TestVisible
     private static final String MARITAL_STATUS_MARRIED = 'Married';
+    @TestVisible
+    private static final String LEAD_SOURCE_FIELD_SALES = 'Field Sales';
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
         '^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$'
     );
@@ -217,6 +221,15 @@ global with sharing class ShreeHariLeadRestResource {
         validatePicklist(Lead.Salutation, 'salutation', p.salutation);
         validatePicklist(Lead.Marital_Status__c, 'maritalStatus', p.maritalStatus);
 
+        // Agent name: required for Field Sales ------------------------------
+        if (LEAD_SOURCE_FIELD_SALES.equals(p.leadSource) && String.isBlank(p.agentName)) {
+            throw badRequest(
+                'MISSING_REQUIRED_FIELD',
+                'agentName',
+                'agentName is required when leadSource is Field Sales.'
+            );
+        }
+
         // Email format -----------------------------------------------------
         if (String.isNotBlank(p.email) && !EMAIL_PATTERN.matcher(p.email).matches()) {
             throw badRequest(
@@ -269,6 +282,9 @@ global with sharing class ShreeHariLeadRestResource {
         checkLength(Lead.Country, 'country', p.country);
         checkLength(Lead.Description, 'description', p.description);
         checkLength(Lead.Qualification_Notes__c, 'qualificationNotes', p.qualificationNotes);
+        if (LEAD_SOURCE_FIELD_SALES.equals(p.leadSource)) {
+            checkLength(Lead.Agent_Name__c, 'agentName', p.agentName);
+        }
         checkLength(Campaign.Name, 'campaignName', p.campaignName);
     }
 
@@ -400,6 +416,10 @@ global with sharing class ShreeHariLeadRestResource {
         record.Country = p.country;
 
         record.LeadSource = p.leadSource;
+        // Saved only for Field Sales, as on the New Lead screen.
+        if (LEAD_SOURCE_FIELD_SALES.equals(p.leadSource)) {
+            record.Agent_Name__c = p.agentName;
+        }
         record.Status = String.isBlank(p.status) ? DEFAULT_STATUS : p.status;
         if (String.isNotBlank(p.company)) {
             record.Business_Type__c = BUSINESS_TYPE_B2B;
@@ -730,6 +750,7 @@ global with sharing class ShreeHariLeadRestResource {
         public String storeCode;
         public Boolean walkInFlag;
         public String campaignName;
+        public String agentName; // Required when leadSource is Field Sales.
         // Enquiry detail
         public String description;
         public String qualificationNotes;
@@ -764,6 +785,7 @@ global with sharing class ShreeHariLeadRestResource {
             industry = clean(industry);
             storeCode = clean(storeCode);
             campaignName = clean(campaignName);
+            agentName = clean(agentName);
             description = clean(description);
             qualificationNotes = clean(qualificationNotes);
         }

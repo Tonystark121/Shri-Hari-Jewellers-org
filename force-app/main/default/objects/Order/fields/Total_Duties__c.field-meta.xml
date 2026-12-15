@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Total_Duties__c</fullName>
+    <description>Shopify total_duties, in rupees: the sum of all duties applied to the line items of the order. Blank when Shopify sends none.</description>
+    <label>Total Duties</label>
+    <precision>18</precision>
+    <required>false</required>
+    <scale>2</scale>
+    <type>Currency</type>
+</CustomField>

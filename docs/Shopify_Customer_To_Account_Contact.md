@@ -7,7 +7,7 @@ How a Shopify customer received by Salesforce becomes an Account and a Contact, 
 | Source | Staging Customer (`Staging_Customer__c`), filled by the customer API `POST /shreehari/v1/customers` |
 | Result | Account + Contact |
 | Processed by | Apex batch `ShopifyCustomerSyncBatch` |
-| Last updated | 2026-11-27 |
+| Last updated | 2026-12-09 |
 | State | Built and validated against UAT with 29 automated tests. Not deployed. Not yet tested end to end in UAT. |
 
 Related documents: [Product](Shopify_Product_To_Product2_PriceBook.md), [Order](Shopify_Order_To_Order_OrderItem.md).
@@ -42,7 +42,7 @@ Loading order agreed for the first load and for daily running: customers first, 
 |---|---|---|
 | A1 | A customer with no orders (`orders_count` 0) is created as Account + Contact, like any other. A rule to stop customers with zero orders may be added later; it is not built. | 2026-11-24 |
 | A2 | An open Lead with the same phone or email is left as it is. The Account and Contact are still created. The Lead is not converted. | 2026-11-24 |
-| A3 | New Accounts and Contacts are owned by the user **ShreeHari Admin**. The integration user only brings the data in and owns no customers. | 2026-11-24 |
+| A3 | New Accounts and Contacts are owned by the user the job runs as: the user who started or scheduled it. Owner and Created By are the same user. (Until 2026-12-09 the owner was ShreeHari Admin.) | 2026-12-09 |
 | A4 | A customer with no phone and no email is not created. The record fails. | 2026-11-24 |
 | A5 | The phone is saved exactly as Shopify sends it (for example `+919830012345`). For matching it is first normalized to a 10-digit number (section 3.1). | 2026-11-24, 2026-11-27 |
 | A6 | Date of birth, anniversary date and preferred store are read from the customer's metafields. | 2026-11-24 |
@@ -75,7 +75,7 @@ These were not decided explicitly. They are how the process behaves today; each 
 | S10 | Marital Status is not set from the anniversary date. |
 | S11 | No enquiry Case is raised when a Shopify customer matches an existing customer. |
 | S12 | When a value is left out but the record is still Processed (cases C-10a, C-13 to C-16, C-22), nothing is written on the staging record. The result is visible on the Account and Contact only. |
-| S13 | The owner is found by the user's name, "ShreeHari Admin". If no active user has that name, the user running the job becomes the owner. |
+| S13 | A scheduled job runs as the user who scheduled it, so that user owns the customers it creates. |
 
 ---
 
@@ -158,7 +158,7 @@ Matching is the same as for Leads: the phone is compared with the Account's Phon
 | C-35 | Phone matches one Account and email matches another, or one value is on two Accounts | The record is Failed. Processing Error names every matching Account with its record id. Nothing is created or changed. Staff merge or correct the Accounts, then set the record back to New. | Built |
 | C-36 | The same-person Contact already has a different Shopify customer id | The id is replaced with the new one. | Built |
 | C-37 | Email consent | Email Opt In on the Account is set to the latest Shopify value. | Built |
-| C-38 | Owner of the new Contact | The Account's owner. If that user is inactive, ShreeHari Admin. | Built |
+| C-38 | Owner of the new Contact | The Account's owner. If that user is inactive, the user running the job. | Built |
 
 ### 4.3 The phone or email matches a Contact that has no Account
 
@@ -234,3 +234,4 @@ Existing code reused: customer matching and phone clean-up from `LeadTriggerHand
 | 2026-11-24 | Owner changed from the integration user to ShreeHari Admin (A3). Processing Note field removed; failure reasons go to Processing Error only (A14). |
 | 2026-11-27 | A customer marked B2B without a company name is now a B2B customer named after the person (A15, C-07). The phone is normalized before matching (A5, C-10, C-10a, section 3.1). |
 | 2026-11-27 | A customer without first and last name takes the phone number as Last Name; `name`, address name and email are no longer used (A16, C-09). Without a phone as well, the record fails (C-09a). |
+| 2026-12-09 | Owner of new Accounts and Contacts changed from ShreeHari Admin to the user running the job (A3, S13, C-38). |

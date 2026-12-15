@@ -4,8 +4,8 @@
         <description>Looks for an existing customer (Account or Contact) or an open Lead with the same phone or email. Phones are compared as 10 digits; nothing is changed.</description>
         <name>Check_Customer</name>
         <label>Check Existing Customer or Lead</label>
-        <locationX>176</locationX>
-        <locationY>458</locationY>
+        <locationX>478</locationX>
+        <locationY>265</locationY>
         <actionName>LeadTriggerHandler</actionName>
         <actionType>apex</actionType>
         <connector>
@@ -34,14 +34,15 @@
             </value>
         </inputParameters>
         <nameSegment>LeadTriggerHandler</nameSegment>
+        <offset>0</offset>
         <storeOutputAutomatically>true</storeOutputAutomatically>
     </actionCalls>
     <actionCalls>
         <description>The customer is only a Contact (no Account): gives them an Account - named as on conversion, from the details entered and, where blank, the Contact&apos;s - owned by the current user, and moves the Contact under it.</description>
         <name>Create_Customer_Account</name>
         <label>Create Customer Account</label>
-        <locationX>440</locationX>
-        <locationY>998</locationY>
+        <locationX>541</locationX>
+        <locationY>1173</locationY>
         <actionName>LeadTriggerHandler</actionName>
         <actionType>apex</actionType>
         <connector>
@@ -82,6 +83,7 @@
             </value>
         </inputParameters>
         <nameSegment>LeadTriggerHandler</nameSegment>
+        <offset>0</offset>
         <storeOutputAutomatically>true</storeOutputAutomatically>
     </actionCalls>
     <apiVersion>62.0</apiVersion>
@@ -90,8 +92,8 @@
         <description>Shows the open-Lead banner at the top of the Lead form.</description>
         <name>Flag_Open_Lead</name>
         <label>Flag Open Lead</label>
-        <locationX>440</locationX>
-        <locationY>674</locationY>
+        <locationX>1102</locationX>
+        <locationY>599</locationY>
         <assignmentItems>
             <assignToReference>Show_Open_Lead</assignToReference>
             <operator>Assign</operator>
@@ -107,8 +109,8 @@
         <description>The enquiry Case for an existing customer, pre-filled from the Lead form so nothing is typed twice: on the customer&apos;s Account and Contact, owned by the Account owner, Origin Phone, Priority Medium, Description = the Product Description, and the Store, Campaign and Lead Source already typed.</description>
         <name>Prepare_Enquiry</name>
         <label>Prepare Enquiry</label>
-        <locationX>176</locationX>
-        <locationY>674</locationY>
+        <locationX>50</locationX>
+        <locationY>624</locationY>
         <assignmentItems>
             <assignToReference>Enquiry_Case.AccountId</assignToReference>
             <operator>Assign</operator>
@@ -201,8 +203,8 @@
         <description>New Leads start in status New.</description>
         <name>Set_Defaults</name>
         <label>Set Defaults</label>
-        <locationX>176</locationX>
-        <locationY>134</locationY>
+        <locationX>869</locationX>
+        <locationY>89</locationY>
         <assignmentItems>
             <assignToReference>Lead_Record.Status</assignToReference>
             <operator>Assign</operator>
@@ -218,8 +220,8 @@
         <description>Puts the enquiry on the customer&apos;s new Account.</description>
         <name>Set_Enquiry_Account</name>
         <label>Set Enquiry Account</label>
-        <locationX>440</locationX>
-        <locationY>1106</locationY>
+        <locationX>523</locationX>
+        <locationY>1342</locationY>
         <assignmentItems>
             <assignToReference>Enquiry_Case.AccountId</assignToReference>
             <operator>Assign</operator>
@@ -235,8 +237,8 @@
         <description>Copies the Type, Lead Source and the Subject built from the Type onto the enquiry.</description>
         <name>Set_Enquiry_Choices</name>
         <label>Set Enquiry Choices</label>
-        <locationX>176</locationX>
-        <locationY>890</locationY>
+        <locationX>521</locationX>
+        <locationY>1039</locationY>
         <assignmentItems>
             <assignToReference>Enquiry_Case.Type</assignToReference>
             <operator>Assign</operator>
@@ -266,8 +268,8 @@
         <description>An unexpected failure (for example a duplicate rule or validation rule), shown on the Error screen.</description>
         <name>Set_Fault_Error</name>
         <label>Set Fault Error</label>
-        <locationX>968</locationX>
-        <locationY>890</locationY>
+        <locationX>1051</locationX>
+        <locationY>1126</locationY>
         <assignmentItems>
             <assignToReference>Error_Text</assignToReference>
             <operator>Assign</operator>
@@ -283,8 +285,8 @@
         <description>Copies the Name, Phone, Address and Company inputs onto the Lead. A blank Company means B2C: the system then assigns &quot;&lt;Name&gt; B2C (&lt;Lead Number&gt;)&quot;. The phone is kept exactly as typed.</description>
         <name>Set_Lead_Fields</name>
         <label>Set Lead Fields</label>
-        <locationX>176</locationX>
-        <locationY>350</locationY>
+        <locationX>679</locationX>
+        <locationY>248</locationY>
         <assignmentItems>
             <assignToReference>Lead_Record.Salutation</assignToReference>
             <operator>Assign</operator>
@@ -324,35 +326,35 @@
             <assignToReference>Lead_Record.Street</assignToReference>
             <operator>Assign</operator>
             <value>
-                <elementReference>Lead_Address.street</elementReference>
+                <elementReference>Street_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
             <assignToReference>Lead_Record.City</assignToReference>
             <operator>Assign</operator>
             <value>
-                <elementReference>Lead_Address.city</elementReference>
+                <elementReference>City_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
             <assignToReference>Lead_Record.State</assignToReference>
             <operator>Assign</operator>
             <value>
-                <elementReference>Lead_Address.province</elementReference>
+                <elementReference>State_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
             <assignToReference>Lead_Record.PostalCode</assignToReference>
             <operator>Assign</operator>
             <value>
-                <elementReference>Lead_Address.postalCode</elementReference>
+                <elementReference>Postal_Code_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
             <assignToReference>Lead_Record.Country</assignToReference>
             <operator>Assign</operator>
             <value>
-                <elementReference>Lead_Address.country</elementReference>
+                <elementReference>Country_Input</elementReference>
             </value>
         </assignmentItems>
         <assignmentItems>
@@ -411,42 +413,51 @@
                 <booleanValue>false</booleanValue>
             </value>
         </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Lead_Record.GST_Number__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>GST_Number</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Lead_Record.B2B_Lead__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>B2B_Lead</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Lead_Record.Other_Information__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Other_Information_To_Save</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Lead_Record.Agent_Name__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Agent_Name_To_Save</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Lead_Record.Other_Business_Category_Information__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Other_Business_Category_To_Save</elementReference>
+            </value>
+        </assignmentItems>
         <connector>
             <targetReference>Check_Customer</targetReference>
         </connector>
     </assignments>
     <decisions>
-        <description>The customer found by the check: an Account (with its Contacts), or a Contact with no Account yet.</description>
-        <name>Matched_Account_Found</name>
-        <label>Matched Account Found?</label>
-        <locationX>600</locationX>
-        <locationY>674</locationY>
-        <defaultConnector>
-            <targetReference>Get_Matched_Contact</targetReference>
-        </defaultConnector>
-        <defaultConnectorLabel>Contact Only</defaultConnectorLabel>
-        <rules>
-            <name>Account_Found</name>
-            <conditionLogic>and</conditionLogic>
-            <conditions>
-                <leftValueReference>Check_Customer.accountId</leftValueReference>
-                <operator>IsNull</operator>
-                <rightValue>
-                    <booleanValue>false</booleanValue>
-                </rightValue>
-            </conditions>
-            <connector>
-                <targetReference>Get_Matched_Account</targetReference>
-            </connector>
-            <label>Account Found</label>
-        </rules>
-    </decisions>
-    <decisions>
         <description>Existing customer: raise an enquiry instead of a Lead. Open Lead: back to the form with a banner. Otherwise: create the Lead.</description>
         <name>Customer_Check_Outcome</name>
         <label>Customer Check Outcome</label>
-        <locationX>176</locationX>
-        <locationY>566</locationY>
+        <locationX>149</locationX>
+        <locationY>464</locationY>
         <defaultConnector>
             <targetReference>Create_Lead</targetReference>
         </defaultConnector>
@@ -486,8 +497,8 @@
         <description>A customer known only as a Contact gets an Account before the enquiry is saved.</description>
         <name>Customer_Has_Account</name>
         <label>Customer Has Account?</label>
-        <locationX>176</locationX>
-        <locationY>998</locationY>
+        <locationX>201</locationX>
+        <locationY>1055</locationY>
         <defaultConnector>
             <targetReference>Create_Enquiry</targetReference>
         </defaultConnector>
@@ -508,7 +519,34 @@
             <label>Contact Only</label>
         </rules>
     </decisions>
-    <description>New button on Lead. One screen laid out like the Lead page layout (Personal Details, Lead Details, Company Information). On Save the phone and email are checked: an existing customer gets an enquiry Case instead of a Lead; an open Lead with the same phone or email is shown as a banner on the form; otherwise the Lead is created. A blank Company makes the Lead B2C and the system assigns &quot;&lt;Name&gt; B2C (&lt;Lead Number&gt;)&quot;.</description>
+    <decisions>
+        <description>The customer found by the check: an Account (with its Contacts), or a Contact with no Account yet.</description>
+        <name>Matched_Account_Found</name>
+        <label>Matched Account Found?</label>
+        <locationX>196</locationX>
+        <locationY>625</locationY>
+        <defaultConnector>
+            <targetReference>Get_Matched_Contact</targetReference>
+        </defaultConnector>
+        <defaultConnectorLabel>Contact Only</defaultConnectorLabel>
+        <rules>
+            <name>Account_Found</name>
+            <conditionLogic>and</conditionLogic>
+            <conditions>
+                <leftValueReference>Check_Customer.accountId</leftValueReference>
+                <operator>IsNull</operator>
+                <rightValue>
+                    <booleanValue>false</booleanValue>
+                </rightValue>
+            </conditions>
+            <connector>
+                <targetReference>Get_Matched_Account</targetReference>
+            </connector>
+            <label>Account Found</label>
+        </rules>
+    </decisions>
+    <description>New button on Lead. One screen laid out like the Lead page layout (Personal Details, Lead Details, Company Information). On Save the phone and email are checked: an existing customer gets an enquiry Case instead of a Lead; an open Lead with the same phone or email is shown as a banner on the form; otherwise the Lead is created. A blank Company makes the Lead B2C and the system assigns &quot;&lt;Name&gt; B2C (&lt;Lead Number&gt;)&quot;.
+adding GST Number and B2B lead checkbox</description>
     <dynamicChoiceSets>
         <name>Case_Type_Choices</name>
         <dataType>Picklist</dataType>
@@ -544,6 +582,12 @@
         <picklistObject>Lead</picklistObject>
     </dynamicChoiceSets>
     <environments>Default</environments>
+    <formulas>
+        <description>Agent Name is saved only when Lead Source is Field Sales; the field is hidden otherwise.</description>
+        <name>Agent_Name_To_Save</name>
+        <dataType>String</dataType>
+        <expression>IF(TEXT({!Lead_Record.LeadSource}) = &quot;Field Sales&quot;, TRIM({!Agent_Name_Input}), &quot;&quot;)</expression>
+    </formulas>
     <formulas>
         <description>Anniversary Date is saved only for a Married customer; the field is hidden otherwise.</description>
         <name>Anniversary_To_Save</name>
@@ -622,6 +666,18 @@
         <dataType>String</dataType>
         <expression>TRIM(BLANKVALUE({!First_Name_Input}, &quot;&quot;) &amp; &quot; &quot; &amp; BLANKVALUE({!Last_Name_Input}, &quot;&quot;))</expression>
     </formulas>
+    <formulas>
+        <description>Other Business Category Information is kept only when Business Category is Others.</description>
+        <name>Other_Business_Category_To_Save</name>
+        <dataType>String</dataType>
+        <expression>IF(TEXT({!Lead_Record.Business_Category__c}) = &quot;Others&quot;, {!Lead_Record.Other_Business_Category_Information__c}, &quot;&quot;)</expression>
+    </formulas>
+    <formulas>
+        <description>Other Information is saved only when Lead Source is Other; the field is hidden otherwise.</description>
+        <name>Other_Information_To_Save</name>
+        <dataType>String</dataType>
+        <expression>IF(TEXT({!Lead_Record.LeadSource}) = &quot;Other&quot;, {!Other_Information_Input}, &quot;&quot;)</expression>
+    </formulas>
     <interviewLabel>New Lead {!$Flow.CurrentDateTime}</interviewLabel>
     <label>New Lead</label>
     <processMetadataValues>
@@ -646,8 +702,8 @@
     <recordCreates>
         <name>Create_Enquiry</name>
         <label>Create Enquiry</label>
-        <locationX>176</locationX>
-        <locationY>890</locationY>
+        <locationX>287</locationX>
+        <locationY>1253</locationY>
         <connector>
             <targetReference>Get_Enquiry</targetReference>
         </connector>
@@ -659,8 +715,8 @@
     <recordCreates>
         <name>Create_Lead</name>
         <label>Create Lead</label>
-        <locationX>704</locationX>
-        <locationY>674</locationY>
+        <locationX>914</locationX>
+        <locationY>718</locationY>
         <connector>
             <targetReference>Get_Created_Lead</targetReference>
         </connector>
@@ -670,39 +726,11 @@
         <inputReference>Lead_Record</inputReference>
     </recordCreates>
     <recordLookups>
-        <description>The matched customer&apos;s Account, shown on the enquiry screen.</description>
-        <name>Get_Matched_Account</name>
-        <label>Get Matched Account</label>
-        <locationX>600</locationX>
-        <locationY>782</locationY>
-        <assignNullValuesIfNoRecordsFound>false</assignNullValuesIfNoRecordsFound>
-        <connector>
-            <targetReference>Get_Account_Contacts</targetReference>
-        </connector>
-        <filterLogic>and</filterLogic>
-        <filters>
-            <field>Id</field>
-            <operator>EqualTo</operator>
-            <value>
-                <elementReference>Check_Customer.accountId</elementReference>
-            </value>
-        </filters>
-        <getFirstRecordOnly>true</getFirstRecordOnly>
-        <object>Account</object>
-        <queriedFields>Id</queriedFields>
-        <queriedFields>Name</queriedFields>
-        <queriedFields>Business_Type__c</queriedFields>
-        <queriedFields>Phone</queriedFields>
-        <queriedFields>WhatsApp_Number__c</queriedFields>
-        <queriedFields>Email__c</queriedFields>
-        <storeOutputAutomatically>true</storeOutputAutomatically>
-    </recordLookups>
-    <recordLookups>
         <description>The matched Account&apos;s Contacts, oldest first.</description>
         <name>Get_Account_Contacts</name>
         <label>Get Account Contacts</label>
-        <locationX>600</locationX>
-        <locationY>890</locationY>
+        <locationX>396</locationX>
+        <locationY>880</locationY>
         <assignNullValuesIfNoRecordsFound>false</assignNullValuesIfNoRecordsFound>
         <connector>
             <targetReference>Enquiry_Form</targetReference>
@@ -715,36 +743,6 @@
                 <elementReference>Check_Customer.accountId</elementReference>
             </value>
         </filters>
-        <getFirstRecordOnly>false</getFirstRecordOnly>
-        <object>Contact</object>
-        <outputReference>Matched_Contacts</outputReference>
-        <queriedFields>Id</queriedFields>
-        <queriedFields>Name</queriedFields>
-        <queriedFields>Phone</queriedFields>
-        <queriedFields>MobilePhone</queriedFields>
-        <queriedFields>Email</queriedFields>
-        <sortField>CreatedDate</sortField>
-        <sortOrder>Asc</sortOrder>
-    </recordLookups>
-    <recordLookups>
-        <description>The matched Contact, when it has no Account yet.</description>
-        <name>Get_Matched_Contact</name>
-        <label>Get Matched Contact</label>
-        <locationX>820</locationX>
-        <locationY>782</locationY>
-        <assignNullValuesIfNoRecordsFound>false</assignNullValuesIfNoRecordsFound>
-        <connector>
-            <targetReference>Enquiry_Form</targetReference>
-        </connector>
-        <filterLogic>and</filterLogic>
-        <filters>
-            <field>Id</field>
-            <operator>EqualTo</operator>
-            <value>
-                <elementReference>Check_Customer.contactId</elementReference>
-            </value>
-        </filters>
-        <getFirstRecordOnly>false</getFirstRecordOnly>
         <object>Contact</object>
         <outputReference>Matched_Contacts</outputReference>
         <queriedFields>Id</queriedFields>
@@ -759,8 +757,8 @@
         <description>The saved Lead read back, for the Company and Lead Number the system assigned.</description>
         <name>Get_Created_Lead</name>
         <label>Get Created Lead</label>
-        <locationX>704</locationX>
-        <locationY>782</locationY>
+        <locationX>760</locationX>
+        <locationY>899</locationY>
         <assignNullValuesIfNoRecordsFound>false</assignNullValuesIfNoRecordsFound>
         <connector>
             <targetReference>Lead_Created</targetReference>
@@ -790,8 +788,8 @@
         <description>The saved enquiry read back, for its Case Number.</description>
         <name>Get_Enquiry</name>
         <label>Get Enquiry</label>
-        <locationX>176</locationX>
-        <locationY>998</locationY>
+        <locationX>128</locationX>
+        <locationY>1254</locationY>
         <assignNullValuesIfNoRecordsFound>false</assignNullValuesIfNoRecordsFound>
         <connector>
             <targetReference>Enquiry_Created</targetReference>
@@ -814,12 +812,68 @@
         <queriedFields>Status</queriedFields>
         <storeOutputAutomatically>true</storeOutputAutomatically>
     </recordLookups>
+    <recordLookups>
+        <description>The matched customer&apos;s Account, shown on the enquiry screen.</description>
+        <name>Get_Matched_Account</name>
+        <label>Get Matched Account</label>
+        <locationX>139</locationX>
+        <locationY>879</locationY>
+        <assignNullValuesIfNoRecordsFound>false</assignNullValuesIfNoRecordsFound>
+        <connector>
+            <targetReference>Get_Account_Contacts</targetReference>
+        </connector>
+        <filterLogic>and</filterLogic>
+        <filters>
+            <field>Id</field>
+            <operator>EqualTo</operator>
+            <value>
+                <elementReference>Check_Customer.accountId</elementReference>
+            </value>
+        </filters>
+        <getFirstRecordOnly>true</getFirstRecordOnly>
+        <object>Account</object>
+        <queriedFields>Id</queriedFields>
+        <queriedFields>Name</queriedFields>
+        <queriedFields>Business_Type__c</queriedFields>
+        <queriedFields>Phone</queriedFields>
+        <queriedFields>WhatsApp_Number__c</queriedFields>
+        <queriedFields>Email__c</queriedFields>
+        <storeOutputAutomatically>true</storeOutputAutomatically>
+    </recordLookups>
+    <recordLookups>
+        <description>The matched Contact, when it has no Account yet.</description>
+        <name>Get_Matched_Contact</name>
+        <label>Get Matched Contact</label>
+        <locationX>350</locationX>
+        <locationY>772</locationY>
+        <assignNullValuesIfNoRecordsFound>false</assignNullValuesIfNoRecordsFound>
+        <connector>
+            <targetReference>Enquiry_Form</targetReference>
+        </connector>
+        <filterLogic>and</filterLogic>
+        <filters>
+            <field>Id</field>
+            <operator>EqualTo</operator>
+            <value>
+                <elementReference>Check_Customer.contactId</elementReference>
+            </value>
+        </filters>
+        <object>Contact</object>
+        <outputReference>Matched_Contacts</outputReference>
+        <queriedFields>Id</queriedFields>
+        <queriedFields>Name</queriedFields>
+        <queriedFields>Phone</queriedFields>
+        <queriedFields>MobilePhone</queriedFields>
+        <queriedFields>Email</queriedFields>
+        <sortField>CreatedDate</sortField>
+        <sortOrder>Asc</sortOrder>
+    </recordLookups>
     <recordRollbacks>
         <description>The enquiry could not be saved: a customer Account created for it is not kept.</description>
         <name>Undo_Customer_Account</name>
         <label>Undo Customer Account</label>
-        <locationX>704</locationX>
-        <locationY>998</locationY>
+        <locationX>787</locationX>
+        <locationY>1234</locationY>
         <connector>
             <targetReference>Set_Fault_Error</targetReference>
         </connector>
@@ -829,8 +883,8 @@
         <description>The new enquiry Case opens straight away. Don&apos;t Finish Flow is on, for the same reason as Open Lead.</description>
         <name>Enquiry_Created</name>
         <label>Open Enquiry</label>
-        <locationX>176</locationX>
-        <locationY>1106</locationY>
+        <locationX>259</locationX>
+        <locationY>1342</locationY>
         <allowBack>false</allowBack>
         <allowFinish>true</allowFinish>
         <allowPause>false</allowPause>
@@ -868,8 +922,8 @@
     <screens>
         <name>Enquiry_Form</name>
         <label>Raise an Enquiry</label>
-        <locationX>176</locationX>
-        <locationY>782</locationY>
+        <locationX>596</locationX>
+        <locationY>826</locationY>
         <allowBack>true</allowBack>
         <allowFinish>true</allowFinish>
         <allowPause>false</allowPause>
@@ -895,12 +949,20 @@
             <fieldText>Customer Account</fieldText>
             <fieldType>RegionContainer</fieldType>
             <fields>
-                <name>Matched_Account_Column1</name>
+                <name>Matched_Account_Section_Column1</name>
                 <fieldType>Region</fieldType>
                 <fields>
                     <name>Matched_Account_Column1_Details</name>
                     <fieldText>&lt;p&gt;&lt;span style=&quot;font-size: 12px; color: rgb(112, 110, 107);&quot;&gt;Account Name&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;&lt;a href=&quot;/{!Check_Customer.accountId}&quot; target=&quot;_blank&quot;&gt;{!Get_Matched_Account.Name}&lt;/a&gt;&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot;font-size: 12px; color: rgb(112, 110, 107);&quot;&gt;Business Type&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Get_Matched_Account.Business_Type__c}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot;font-size: 12px; color: rgb(112, 110, 107);&quot;&gt;Email&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Get_Matched_Account.Email__c}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;</fieldText>
                     <fieldType>DisplayText</fieldType>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
                 </fields>
                 <inputParameters>
                     <name>width</name>
@@ -911,12 +973,20 @@
                 <isRequired>false</isRequired>
             </fields>
             <fields>
-                <name>Matched_Account_Column2</name>
+                <name>Matched_Account_Section_Column2</name>
                 <fieldType>Region</fieldType>
                 <fields>
                     <name>Matched_Account_Column2_Details</name>
                     <fieldText>&lt;p&gt;&lt;span style=&quot;font-size: 12px; color: rgb(112, 110, 107);&quot;&gt;Phone&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Get_Matched_Account.Phone}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot;font-size: 12px; color: rgb(112, 110, 107);&quot;&gt;WhatsApp Number&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Get_Matched_Account.WhatsApp_Number__c}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;</fieldText>
                     <fieldType>DisplayText</fieldType>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
                 </fields>
                 <inputParameters>
                     <name>width</name>
@@ -928,6 +998,14 @@
             </fields>
             <isRequired>false</isRequired>
             <regionContainerType>SectionWithHeader</regionContainerType>
+            <styleProperties>
+                <verticalAlignment>
+                    <stringValue>top</stringValue>
+                </verticalAlignment>
+                <width>
+                    <stringValue>12</stringValue>
+                </width>
+            </styleProperties>
             <visibilityRule>
                 <conditionLogic>and</conditionLogic>
                 <conditions>
@@ -986,6 +1064,14 @@
             <inputsOnNextNavToAssocScrn>ResetValues</inputsOnNextNavToAssocScrn>
             <isRequired>true</isRequired>
             <storeOutputAutomatically>true</storeOutputAutomatically>
+            <styleProperties>
+                <verticalAlignment>
+                    <stringValue>top</stringValue>
+                </verticalAlignment>
+                <width>
+                    <stringValue>12</stringValue>
+                </width>
+            </styleProperties>
         </fields>
         <fields>
             <name>Enquiry_Section</name>
@@ -1004,6 +1090,7 @@
                     <fieldText>Type</fieldText>
                     <fieldType>DropdownBox</fieldType>
                     <helpText>&lt;p&gt;What the customer is contacting us about. The Subject follows the Type.&lt;/p&gt;</helpText>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>true</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1016,6 +1103,7 @@
                 </fields>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Enquiry_Case.Origin</objectFieldReference>
                     <styleProperties>
@@ -1040,6 +1128,7 @@
                 <fieldType>Region</fieldType>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Enquiry_Case.Priority</objectFieldReference>
                     <styleProperties>
@@ -1106,6 +1195,7 @@
         </fields>
         <fields>
             <fieldType>ObjectProvided</fieldType>
+            <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
             <isRequired>false</isRequired>
             <objectFieldReference>Enquiry_Case.Description</objectFieldReference>
             <styleProperties>
@@ -1124,8 +1214,8 @@
     <screens>
         <name>Error_Screen</name>
         <label>Something Went Wrong</label>
-        <locationX>968</locationX>
-        <locationY>998</locationY>
+        <locationX>1051</locationX>
+        <locationY>1234</locationY>
         <allowBack>true</allowBack>
         <allowFinish>true</allowFinish>
         <allowPause>false</allowPause>
@@ -1150,8 +1240,8 @@
         <description>The new Lead opens straight away. Don&apos;t Finish Flow is on: this flow is started from a URL whose retURL would otherwise take the user to the Lead list.</description>
         <name>Lead_Created</name>
         <label>Open Lead</label>
-        <locationX>704</locationX>
-        <locationY>890</locationY>
+        <locationX>923</locationX>
+        <locationY>993</locationY>
         <allowBack>false</allowBack>
         <allowFinish>true</allowFinish>
         <allowPause>false</allowPause>
@@ -1189,7 +1279,7 @@
     <screens>
         <name>Lead_Form</name>
         <label>New Lead</label>
-        <locationX>176</locationX>
+        <locationX>872</locationX>
         <locationY>242</locationY>
         <allowBack>false</allowBack>
         <allowFinish>true</allowFinish>
@@ -1233,6 +1323,7 @@
                     <dataType>String</dataType>
                     <fieldText>Salutation</fieldText>
                     <fieldType>DropdownBox</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1248,6 +1339,7 @@
                     <dataType>String</dataType>
                     <fieldText>First Name</fieldText>
                     <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1263,6 +1355,7 @@
                     <dataType>String</dataType>
                     <fieldText>Last Name</fieldText>
                     <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>true</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1279,6 +1372,7 @@
                     <fieldText>Phone</fieldText>
                     <fieldType>InputField</fieldType>
                     <helpText>&lt;p&gt;10-digit mobile number. It may start with +91 or 91; spaces and dashes are fine. Saved exactly as typed.&lt;/p&gt;</helpText>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>true</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1305,6 +1399,7 @@
                     <fieldText>WhatsApp Number</fieldText>
                     <fieldType>InputField</fieldType>
                     <helpText>&lt;p&gt;10-digit number. It may start with +91 or 91; spaces and dashes are fine. Saved exactly as typed.&lt;/p&gt;</helpText>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1330,6 +1425,7 @@
                     <fieldText>Product Description</fieldText>
                     <fieldType>LargeTextArea</fieldType>
                     <helpText>&lt;p&gt;What the customer is interested in, e.g. product, design, metal or budget.&lt;/p&gt;</helpText>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>true</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1352,18 +1448,88 @@
                 <name>Personal_Details_Column2</name>
                 <fieldType>Region</fieldType>
                 <fields>
-                    <name>Lead_Address</name>
-                    <extensionName>flowruntime:address</extensionName>
-                    <fieldType>ComponentInstance</fieldType>
-                    <inputParameters>
-                        <name>addressLabel</name>
-                        <value>
-                            <stringValue>Address</stringValue>
-                        </value>
-                    </inputParameters>
+                    <name>Address_Heading</name>
+                    <fieldText>&lt;p&gt;&lt;strong&gt;Address&lt;/strong&gt;&lt;/p&gt;</fieldText>
+                    <fieldType>DisplayText</fieldType>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <name>Street_Input</name>
+                    <fieldText>Street</fieldText>
+                    <fieldType>LargeTextArea</fieldType>
                     <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
-                    <isRequired>true</isRequired>
-                    <storeOutputAutomatically>true</storeOutputAutomatically>
+                    <isRequired>false</isRequired>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <name>City_Input</name>
+                    <dataType>String</dataType>
+                    <fieldText>City/Town/Village</fieldText>
+                    <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <name>State_Input</name>
+                    <dataType>String</dataType>
+                    <fieldText>State/Province</fieldText>
+                    <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <name>Postal_Code_Input</name>
+                    <dataType>String</dataType>
+                    <fieldText>Zip/Postal Code</fieldText>
+                    <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <name>Country_Input</name>
+                    <dataType>String</dataType>
+                    <fieldText>Country</fieldText>
+                    <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
                     <styleProperties>
                         <verticalAlignment>
                             <stringValue>top</stringValue>
@@ -1379,6 +1545,7 @@
                     <dataType>String</dataType>
                     <fieldText>Marital Status</fieldText>
                     <fieldType>DropdownBox</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1394,6 +1561,7 @@
                     <dataType>Date</dataType>
                     <fieldText>Anniversary Date</fieldText>
                     <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1444,16 +1612,17 @@
             </styleProperties>
         </fields>
         <fields>
-            <name>Personal_Details_Dates</name>
+            <name>Lead_Form_Section2</name>
             <fieldType>RegionContainer</fieldType>
             <fields>
-                <name>Personal_Details_Dates_Column1</name>
+                <name>Lead_Form_Section2_Column1</name>
                 <fieldType>Region</fieldType>
                 <fields>
                     <name>Date_of_Birth_Input</name>
                     <dataType>Date</dataType>
                     <fieldText>Date of Birth</fieldText>
                     <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1477,10 +1646,11 @@
                 <isRequired>false</isRequired>
             </fields>
             <fields>
-                <name>Personal_Details_Dates_Column2</name>
+                <name>Lead_Form_Section2_Column2</name>
                 <fieldType>Region</fieldType>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Lead_Record.Email</objectFieldReference>
                     <styleProperties>
@@ -1520,6 +1690,7 @@
                 <fieldType>Region</fieldType>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Lead_Record.LeadSource</objectFieldReference>
                     <styleProperties>
@@ -1532,7 +1703,67 @@
                     </styleProperties>
                 </fields>
                 <fields>
+                    <name>Other_Information_Input</name>
+                    <fieldText>Other Information</fieldText>
+                    <fieldType>LargeTextArea</fieldType>
+                    <helpText>&lt;p&gt;Required when Lead Source is Other: describe where this lead came from.&lt;/p&gt;</helpText>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>true</isRequired>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                    <visibilityRule>
+                        <conditionLogic>and</conditionLogic>
+                        <conditions>
+                            <leftValueReference>Lead_Record.LeadSource</leftValueReference>
+                            <operator>EqualTo</operator>
+                            <rightValue>
+                                <stringValue>Other</stringValue>
+                            </rightValue>
+                        </conditions>
+                    </visibilityRule>
+                </fields>
+                <fields>
+                    <name>Agent_Name_Input</name>
+                    <dataType>String</dataType>
+                    <fieldText>Agent Name</fieldText>
+                    <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>true</isRequired>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                    <validationRule>
+                        <errorMessage>&lt;p&gt;Enter the Agent Name, up to 255 characters.&lt;/p&gt;</errorMessage>
+                        <formulaExpression>AND(
+  LEN(TRIM({!Agent_Name_Input})) &gt; 0,
+  LEN(TRIM({!Agent_Name_Input})) &lt;= 255
+)</formulaExpression>
+                    </validationRule>
+                    <visibilityRule>
+                        <conditionLogic>and</conditionLogic>
+                        <conditions>
+                            <leftValueReference>Lead_Record.LeadSource</leftValueReference>
+                            <operator>EqualTo</operator>
+                            <rightValue>
+                                <stringValue>Field Sales</stringValue>
+                            </rightValue>
+                        </conditions>
+                    </visibilityRule>
+                </fields>
+                <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Lead_Record.Campaign_Attribution__c</objectFieldReference>
                     <styleProperties>
@@ -1546,6 +1777,7 @@
                 </fields>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Lead_Record.WA_Opt_In__c</objectFieldReference>
                     <styleProperties>
@@ -1570,6 +1802,7 @@
                 <fieldType>Region</fieldType>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Lead_Record.Store_Association__c</objectFieldReference>
                     <styleProperties>
@@ -1583,6 +1816,7 @@
                 </fields>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Lead_Record.SMS_Opt_In__c</objectFieldReference>
                     <styleProperties>
@@ -1596,6 +1830,7 @@
                 </fields>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Lead_Record.Email_Opt_In__c</objectFieldReference>
                     <styleProperties>
@@ -1639,6 +1874,7 @@
                     <fieldText>Company</fieldText>
                     <fieldType>InputField</fieldType>
                     <helpText>&lt;p&gt;Leave blank for an individual customer (B2C): a unique company such as Asha Mehta B2C (000123) is assigned on save. Enter the company name for a business (B2B).&lt;/p&gt;</helpText>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1664,8 +1900,91 @@
                 </fields>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <objectFieldReference>Lead_Record.Shop_Size_in_sq_ft__c</objectFieldReference>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <objectFieldReference>Lead_Record.Approximate_Investment_Budget__c</objectFieldReference>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <objectFieldReference>Lead_Record.Business_Category__c</objectFieldReference>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <objectFieldReference>Lead_Record.Other_Business_Category_Information__c</objectFieldReference>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                    <visibilityRule>
+                        <conditionLogic>and</conditionLogic>
+                        <conditions>
+                            <leftValueReference>Lead_Record.Business_Category__c</leftValueReference>
+                            <operator>EqualTo</operator>
+                            <rightValue>
+                                <stringValue>Others</stringValue>
+                            </rightValue>
+                        </conditions>
+                    </visibilityRule>
+                </fields>
+                <fields>
+                    <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Lead_Record.Industry</objectFieldReference>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <name>B2B_Lead</name>
+                    <dataType>Boolean</dataType>
+                    <fieldText>B2B Lead</fieldText>
+                    <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>true</isRequired>
                     <styleProperties>
                         <verticalAlignment>
                             <stringValue>top</stringValue>
@@ -1688,6 +2007,7 @@
                 <fieldType>Region</fieldType>
                 <fields>
                     <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <objectFieldReference>Lead_Record.Title</objectFieldReference>
                     <styleProperties>
@@ -1704,6 +2024,51 @@
                     <dataType>String</dataType>
                     <fieldText>Website</fieldText>
                     <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <objectFieldReference>Lead_Record.District__c</objectFieldReference>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <fieldType>ObjectProvided</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+                    <isRequired>false</isRequired>
+                    <objectFieldReference>Lead_Record.Market_Area_Name__c</objectFieldReference>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                </fields>
+                <fields>
+                    <name>GST_Number</name>
+                    <dataType>String</dataType>
+                    <fieldText>GST Number</fieldText>
+                    <fieldType>InputField</fieldType>
+                    <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>false</isRequired>
                     <styleProperties>
                         <verticalAlignment>
@@ -1738,22 +2103,13 @@
         <showHeader>true</showHeader>
     </screens>
     <start>
-        <locationX>50</locationX>
-        <locationY>0</locationY>
+        <locationX>361</locationX>
+        <locationY>50</locationY>
         <connector>
             <targetReference>Set_Defaults</targetReference>
         </connector>
     </start>
     <status>Active</status>
-    <variables>
-        <description>Contacts of the matched customer, shown on the enquiry screen.</description>
-        <name>Matched_Contacts</name>
-        <dataType>SObject</dataType>
-        <isCollection>true</isCollection>
-        <isInput>false</isInput>
-        <isOutput>false</isOutput>
-        <objectType>Contact</objectType>
-    </variables>
     <variables>
         <description>The enquiry Case raised for an existing customer.</description>
         <name>Enquiry_Case</name>
@@ -1779,6 +2135,15 @@
         <isInput>false</isInput>
         <isOutput>false</isOutput>
         <objectType>Lead</objectType>
+    </variables>
+    <variables>
+        <description>Contacts of the matched customer, shown on the enquiry screen.</description>
+        <name>Matched_Contacts</name>
+        <dataType>SObject</dataType>
+        <isCollection>true</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+        <objectType>Contact</objectType>
     </variables>
     <variables>
         <description>True after Save found an open Lead with the same phone or email; shows the banner on the form.</description>

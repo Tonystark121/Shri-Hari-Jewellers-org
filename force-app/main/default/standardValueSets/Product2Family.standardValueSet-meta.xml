@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<StandardValueSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <sorted>false</sorted>
+    <standardValue>
+        <fullName>None</fullName>
+        <default>false</default>
+        <label>None</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Earrings</fullName>
+        <default>false</default>
+        <label>Earrings</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Necklaces</fullName>
+        <default>false</default>
+        <label>Necklaces</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Pendants</fullName>
+        <default>false</default>
+        <label>Pendants</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Chains</fullName>
+        <default>false</default>
+        <label>Chains</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Mangalsutra</fullName>
+        <default>false</default>
+        <label>Mangalsutra</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Bangles &amp; Kadas</fullName>
+        <default>false</default>
+        <label>Bangles &amp; Kadas</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Bracelets</fullName>
+        <default>false</default>
+        <label>Bracelets</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Rings</fullName>
+        <default>false</default>
+        <label>Rings</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Nose</fullName>
+        <default>false</default>
+        <label>Nose</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Hair &amp; Head</fullName>
+        <default>false</default>
+        <label>Hair &amp; Head</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Waist, Arm &amp; Anklet</fullName>
+        <default>false</default>
+        <label>Waist, Arm &amp; Anklet</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Accessories</fullName>
+        <default>false</default>
+        <label>Accessories</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Gift Voucher</fullName>
+        <default>false</default>
+        <label>Gift Voucher</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Other</fullName>
+        <default>false</default>
+        <label>Other</label>
+    </standardValue>
+</StandardValueSet>

@@ -18,7 +18,20 @@
  *     paise, stored in rupees);
  *   - a product sent without variants becomes one Product at product level,
  *     which takes the variant's id when the variant arrives later;
- *   - a variant left out of a complete variant list is made inactive.
+ *   - a variant left out of a complete variant list is made inactive;
+ *   - Product Family is the family of the Shopify product type
+ *     (TYPES_BY_FAMILY; Other when the type is blank or not listed) and
+ *     follows every push; Product Type is Base on a new
+ *     Product (Salesforce does not allow it to be changed afterwards, so an
+ *     existing Product keeps the type it has).
+ *
+ * A gift card is not processed for now: a staging product whose gift_card?
+ * flag is true, or whose Product Type contains "gift" in any case (Gift
+ * Voucher, Gift), ends as Skipped and nothing is created or changed for it -
+ * no Product, no price, its variants left unlinked. How gift cards are
+ * handled is still to be agreed with the client; a Skipped record is
+ * processed once its Processing Status is set back to New (after this rule
+ * is changed).
  *
  * A staging record is handled as a whole: it ends as Processed, or as Failed
  * with the reason in Processing Error and nothing created or changed. A
@@ -32,7 +45,70 @@ public without sharing class ShopifyProductSyncBatch implements Database.Batchab
 
     public static final String STATUS_NEW = 'New';
     public static final String STATUS_PROCESSED = 'Processed';
+    public static final String STATUS_SKIPPED = 'Skipped';
     public static final String STATUS_FAILED = 'Failed';
+
+    /** A Product Type containing this, in any case, marks a gift card (Gift Voucher, Gift). */
+    @TestVisible
+    private static final String GIFT_TYPE_MARK = 'gift';
+
+    /**
+     * Salesforce's standard Product Type: Base is a single sellable item.
+     * Every Shopify variant is one (Bundle and Set mean products made of
+     * other products in Salesforce, which a "Necklace Set" is not).
+     */
+    @TestVisible
+    private static final String PRODUCT_TYPE_BASE = 'Base';
+
+    /** The Product Family of a Shopify product type with no Product Family Mapping, or none at all. */
+    @TestVisible
+    private static final String FAMILY_OTHER = 'Other';
+
+    /**
+     * The Product Family of each Shopify product type, as agreed on
+     * 2026-12-04. Every value must be a value of the standard Product Family
+     * picklist. A type Shopify starts sending later goes to Other until it
+     * is added here.
+     */
+    @TestVisible
+    private static final Map<String, List<String>> TYPES_BY_FAMILY = new Map<String, List<String>>{
+        'Earrings' => new List<String>{ 'Drop Earrings', 'Jhumka Earrings', 'Stud Earrings', 'Dangler Earrings', 'Hoop Earrings', 'J-Hoop Earrings', 'Chandbali Earrings', 'Sui Dhaga Earrings', 'Earrings', 'Ear Chain', 'Ear Cuff' },
+        'Necklaces' => new List<String>{ 'Necklace', 'Necklace Set', 'Long Necklace', 'Layered Necklace', 'Lariat Necklace', 'Choker', 'Choker Set', 'Multi Strand Pearl', 'Single Strand Pearl' },
+        'Pendants' => new List<String>{ 'Pendant', 'Pendant Set', 'Chain Pendant', 'Chain Pendant Set', 'Chain & Pendant' },
+        'Chains' => new List<String>{ 'Chain' },
+        'Mangalsutra' => new List<String>{ 'Mangalsutra', 'Mangalsutra Set' },
+        'Bangles & Kadas' => new List<String>{ 'Bangle', 'Bangle Set', 'Single Bangle', 'Kada', 'Mantasha' },
+        'Bracelets' => new List<String>{ 'Bracelet', 'Bracelets', 'Chain Bracelet', 'Bolo Bracelet', 'Flexible Bracelet', 'Charm Bracelet', 'Hand Harness' },
+        'Rings' => new List<String>{ 'Finger Ring' },
+        'Nose' => new List<String>{ 'Nose Ring', 'Nose Pin' },
+        'Hair & Head' => new List<String>{ 'Maang Tika', 'Damini', 'Passa', 'Crown', 'Hair Brooch' },
+        'Waist, Arm & Anklet' => new List<String>{ 'Waist Belt', 'Flexible Waist Belt', 'Chain Waist Band', 'Armlet', 'Armlets', 'Anklet' },
+        'Accessories' => new List<String>{ 'Brooch', 'Kurta Buttons', 'Key Ring', 'Silverware' },
+        'Gift Voucher' => new List<String>{ 'Gift Voucher', 'Gift' }
+    };
+
+    private static Map<String, String> familiesByType;
+
+    /**
+     * The Product Family of a Shopify product type (matched ignoring letter
+     * case and surrounding spaces). Other when the type is blank or not in
+     * TYPES_BY_FAMILY.
+     */
+    @TestVisible
+    private static String familyFor(String shopifyProductType) {
+        if (familiesByType == null) {
+            familiesByType = new Map<String, String>();
+            for (String family : TYPES_BY_FAMILY.keySet()) {
+                for (String shopifyType : TYPES_BY_FAMILY.get(family)) {
+                    familiesByType.put(shopifyType.toLowerCase(), family);
+                }
+            }
+        }
+        String family = String.isBlank(shopifyProductType)
+            ? null
+            : familiesByType.get(shopifyProductType.trim().toLowerCase());
+        return family == null ? FAMILY_OTHER : family;
+    }
 
     /** Records per batch execution; each one needs several queries and saves. */
     public static final Integer SCOPE_SIZE = 10;
@@ -91,7 +167,7 @@ public without sharing class ShopifyProductSyncBatch implements Database.Batchab
         return 'SELECT Id, Name, Shopify_Id__c, Title__c, Handle__c, Product_Type__c, Vendor__c, Price__c, '
             + 'Compare_At_Price__c, Description__c, Tags__c, Collections__c, Featured_Image__c, Images__c, '
             + 'Options__c, Options_With_Values__c, Variants_Count__c, Has_Only_Default_Variant__c, '
-            + 'Additional_Properties__c '
+            + 'Gift_Card__c, Additional_Properties__c '
             + 'FROM Staging_Product__c '
             + 'WHERE Processing_Status__c = \'' + STATUS_NEW + '\' '
             + 'ORDER BY CreatedDate, Id';
@@ -119,6 +195,15 @@ public without sharing class ShopifyProductSyncBatch implements Database.Batchab
 
         for (Staging_Product__c row : rows) {
             Staging_Product__c result = new Staging_Product__c(Id = row.Id, Processed_At__c = System.now());
+
+            // Gift cards are held back until their handling is agreed.
+            if (isGiftCard(row)) {
+                result.Processing_Status__c = STATUS_SKIPPED;
+                result.Processing_Error__c = null;
+                results.add(result);
+                continue;
+            }
+
             List<Staging_Product_Variant__c> variants = variantsByRow.containsKey(row.Id)
                 ? variantsByRow.get(row.Id)
                 : new List<Staging_Product_Variant__c>();
@@ -149,6 +234,13 @@ public without sharing class ShopifyProductSyncBatch implements Database.Batchab
 
     public void finish(Database.BatchableContext context) {
         System.debug('ShopifyProductSyncBatch processed successfully.');
+    }
+
+    /** True for a gift card: Shopify's gift_card? flag, or a Product Type containing "gift" in any case. */
+    @TestVisible
+    private static Boolean isGiftCard(Staging_Product__c row) {
+        return row.Gift_Card__c == true
+            || (String.isNotBlank(row.Product_Type__c) && row.Product_Type__c.containsIgnoreCase(GIFT_TYPE_MARK));
     }
 
     private static void markFailed(Staging_Product__c result, String reason) {
@@ -465,6 +557,9 @@ public without sharing class ShopifyProductSyncBatch implements Database.Batchab
         List<Product2> toUpdate = new List<Product2>();
         for (Product2 record : records) {
             if (record.Id == null) {
+                // Salesforce sets Product Type only on a new Product: an
+                // existing Product's type cannot be changed (except to Bundle).
+                record.Type = PRODUCT_TYPE_BASE;
                 toInsert.add(record);
             } else {
                 toUpdate.add(record);
@@ -595,6 +690,7 @@ public without sharing class ShopifyProductSyncBatch implements Database.Batchab
             record.Shopify_Product_Title__c = title;
             record.Handle__c = handle;
             record.Shopify_Product_Type__c = productType;
+            record.Family = familyFor(productType);
             record.Vendor__c = vendor;
             record.Description = description;
             record.Shopify_Tags__c = tags;

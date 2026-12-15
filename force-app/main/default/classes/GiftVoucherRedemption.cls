@@ -37,6 +37,7 @@ public with sharing class GiftVoucherRedemption {
 
     private static final String STATUS_ACTIVE = 'Active';
     private static final String STATUS_REDEEMED = 'Redeemed';
+    private static final String STATUS_EXPIRED = 'Expired';
     private static final String OFFER_FIXED = 'Fixed Price';
     private static final String OFFER_PERCENTAGE = 'Percentage';
 
@@ -137,6 +138,67 @@ public with sharing class GiftVoucherRedemption {
         }
         if (!redeemed.isEmpty()) {
             update as system redeemed;
+        }
+    }
+
+    /**
+     * @description
+     * Called by OrderTriggerHandler for orders that have just been
+     * cancelled. The voucher a cancelled bill redeemed can be used again:
+     * Status back to Active - or Expired when its Expiry Date has passed -
+     * and Redemption Date and Redemption Channel cleared. Only a voucher
+     * still Redeemed is touched; one that was changed by hand since is left
+     * as it is - and so is one that another bill, still standing, has
+     * redeemed since (a voucher set back to Active by hand and used again):
+     * that redemption is not this order's to undo. The cancelled Order keeps
+     * its link to the voucher as history.
+     */
+    public static void reopenVouchers(List<Order> cancelledBills) {
+        Set<Id> voucherIds = new Set<Id>();
+        for (Order bill : cancelledBills) {
+            if (bill.Gift_Voucher__c != null) {
+                voucherIds.add(bill.Gift_Voucher__c);
+            }
+        }
+        if (voucherIds.isEmpty()) {
+            return;
+        }
+
+        // A voucher another bill redeemed, and still holds, stays Redeemed.
+        for (Order other : [
+            SELECT Gift_Voucher__c
+            FROM Order
+            WHERE Gift_Voucher__c IN :voucherIds
+              AND Id NOT IN :cancelledBills
+              AND Loyalty_Processed_At__c != null
+              AND Loyalty_Reversed_At__c = null
+            WITH SYSTEM_MODE
+        ]) {
+            voucherIds.remove(other.Gift_Voucher__c);
+        }
+
+        Date today = Date.today();
+        List<Gift_Voucher__c> reopened = new List<Gift_Voucher__c>();
+        for (Gift_Voucher__c voucher : [
+            SELECT Id, Status__c, Expiry_Date__c
+            FROM Gift_Voucher__c
+            WHERE Id IN :voucherIds
+            WITH SYSTEM_MODE
+            FOR UPDATE
+        ]) {
+            if (voucher.Status__c != STATUS_REDEEMED) {
+                continue;
+            }
+            Boolean stillValid = voucher.Expiry_Date__c == null || voucher.Expiry_Date__c >= today;
+            reopened.add(new Gift_Voucher__c(
+                Id = voucher.Id,
+                Status__c = stillValid ? STATUS_ACTIVE : STATUS_EXPIRED,
+                Redemption_Date__c = null,
+                Redemption_Channel__c = null
+            ));
+        }
+        if (!reopened.isEmpty()) {
+            update as system reopened;
         }
     }
 

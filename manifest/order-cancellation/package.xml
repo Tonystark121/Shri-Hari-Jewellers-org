@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>GiftVoucherRedemption</members>
+        <members>LoyaltyEngine</members>
+        <members>OrderCancellationTest</members>
+        <members>OrderTriggerHandler</members>
+        <members>ShopifyOrderSyncBatch</members>
+        <members>ShopifyOrderSyncBatchTest</members>
+        <members>ShreeHariTrailingSpendBatch</members>
+        <name>ApexClass</name>
+    </types>
+    <types>
+        <members>Loyalty_General_Setting__mdt.Cancellation_Period_Days__c</members>
+        <members>Loyalty_Record__c.Pending_Points__c</members>
+        <members>Loyalty_Transaction__c.Status__c</members>
+        <members>Loyalty_Transaction__c.Transaction_Type__c</members>
+        <members>Order.Cancel_Reason__c</members>
+        <members>Order.Cancelled_At__c</members>
+        <members>Order.Line_Items_Subtotal_Price__c</members>
+        <members>Order.Loyalty_Reversed_At__c</members>
+        <members>Order.Total_Duties__c</members>
+        <name>CustomField</name>
+    </types>
+    <types>
+        <members>Loyalty_Record__c-Loyalty Record Layout</members>
+        <members>Order-Order Layout</members>
+        <name>Layout</name>
+    </types>
+    <types>
+        <members>ShreeHari_CRM_User</members>
+        <name>PermissionSet</name>
+    </types>
+    <types>
+        <members>Loyalty_General_Setting.Default</members>
+        <name>CustomMetadata</name>
+    </types>
+    <types>
+        <members>Loyalty_General_Setting__mdt</members>
+        <name>CustomObject</name>
+    </types>
+    <types>
+        <members>Loyalty_Transaction_Release_Pending_Points</members>
+        <name>Flow</name>
+    </types>
+    <types>
+        <members>OrderStatus</members>
+        <name>StandardValueSet</name>
+    </types>
+    <version>67.0</version>
+</Package>

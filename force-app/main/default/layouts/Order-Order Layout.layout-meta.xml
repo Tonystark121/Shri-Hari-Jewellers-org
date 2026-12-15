@@ -58,6 +58,14 @@
             </layoutItems>
             <layoutItems>
                 <behavior>Edit</behavior>
+                <field>Cancel_Reason__c</field>
+            </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>Cancelled_At__c</field>
+            </layoutItems>
+            <layoutItems>
+                <behavior>Edit</behavior>
                 <field>ShippingAddress</field>
             </layoutItems>
             <layoutItems>
@@ -144,6 +152,10 @@
                 <behavior>Readonly</behavior>
                 <field>Loyalty_Processed_At__c</field>
             </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>Loyalty_Reversed_At__c</field>
+            </layoutItems>
         </layoutColumns>
         <layoutColumns>
             <layoutItems>
@@ -211,6 +223,10 @@
         <layoutColumns>
             <layoutItems>
                 <behavior>Readonly</behavior>
+                <field>Line_Items_Subtotal_Price__c</field>
+            </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
                 <field>Subtotal_Price__c</field>
             </layoutItems>
             <layoutItems>
@@ -224,6 +240,10 @@
             <layoutItems>
                 <behavior>Readonly</behavior>
                 <field>Shipping_Price__c</field>
+            </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>Total_Duties__c</field>
             </layoutItems>
             <layoutItems>
                 <behavior>Readonly</behavior>

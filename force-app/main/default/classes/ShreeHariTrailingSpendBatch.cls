@@ -18,6 +18,10 @@ public without sharing class ShreeHariTrailingSpendBatch
     @TestVisible
     private static final String PAYMENT_STATUS_PAID = 'paid';
 
+    /** A cancelled order is no longer a sale and counts for nothing. */
+    @TestVisible
+    private static final String STATUS_CANCELLED = 'Cancelled';
+
     /**
      * Purchase_Date__c is a DateTime, so both bounds are DateTimes too.
      *
@@ -98,6 +102,7 @@ public without sharing class ShreeHariTrailingSpendBatch
             FROM Order
             WHERE AccountId IN :accountIds
               AND Payment_Status__c = :PAYMENT_STATUS_PAID
+              AND Status != :STATUS_CANCELLED
               AND Purchase_Date__c >= :windowStart
               AND Purchase_Date__c < :windowEndExclusive
             WITH SYSTEM_MODE
