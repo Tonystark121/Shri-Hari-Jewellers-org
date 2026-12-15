@@ -61,6 +61,10 @@ public without sharing class OrderTriggerHandler {
     @TestVisible
     private static final String STATUS_CANCELLED = 'Cancelled';
 
+    private static final String STATUS_DRAFT = 'Draft';
+
+    private static final String STATUS_ACTIVATED = 'Activated';
+
     @TestVisible
     private static final String CANNOT_REOPEN = 'A cancelled Order cannot be set back to another status.';
 
@@ -75,14 +79,18 @@ public without sharing class OrderTriggerHandler {
 
     public static void beforeUpdate(List<Order> newOrders, Map<Id, Order> oldOrders) {
 
+        List<Order> paidDrafts = new List<Order>();
         for (Order orderRecord : newOrders) {
             Order old = oldOrders.get(orderRecord.Id);
             if (old.Status == STATUS_CANCELLED && orderRecord.Status != STATUS_CANCELLED) {
                 orderRecord.Status.addError(CANNOT_REOPEN);
             } else if (isNewlyCancelled(orderRecord, old) && orderRecord.Cancelled_At__c == null) {
                 orderRecord.Cancelled_At__c = Datetime.now();
+            } else if (isNewlyPaidDraft(orderRecord, old)) {
+                paidDrafts.add(orderRecord);
             }
         }
+        activate(paidDrafts);
 
         List<Order> due = dueOnUpdate(newOrders, oldOrders);
 
@@ -149,6 +157,42 @@ public without sharing class OrderTriggerHandler {
 
     private static Boolean isNewlyCancelled(Order orderRecord, Order old) {
         return orderRecord.Status == STATUS_CANCELLED && old.Status != STATUS_CANCELLED;
+    }
+
+    /** A Draft order, not cancelled, whose Payment Status has just become paid. */
+    private static Boolean isNewlyPaidDraft(Order orderRecord, Order old) {
+        return orderRecord.Status == STATUS_DRAFT
+            && orderRecord.Cancelled_At__c == null
+            && orderRecord.Payment_Status__c == PAYMENT_STATUS_PAID
+            && old.Payment_Status__c != PAYMENT_STATUS_PAID;
+    }
+
+    /**
+     * A paid order is a completed sale, so a Draft order marked paid - by
+     * hand, or by the Shopify sync - is Activated in the same save, as the
+     * sync does it. Only an order with at least one Order Product: the
+     * platform cannot activate one without, and such an order stays in
+     * Draft (it still earns, as before). The reverse is the validation rule
+     * Activate_Only_When_Paid: an order cannot be Activated unless paid.
+     */
+    private static void activate(List<Order> paidDrafts) {
+        if (paidDrafts.isEmpty()) {
+            return;
+        }
+        Set<Id> withProducts = new Set<Id>();
+        for (AggregateResult result : [
+            SELECT OrderId orderId FROM OrderItem
+            WHERE OrderId IN :new Map<Id, Order>(paidDrafts).keySet()
+            WITH SYSTEM_MODE
+            GROUP BY OrderId
+        ]) {
+            withProducts.add((Id) result.get('orderId'));
+        }
+        for (Order orderRecord : paidDrafts) {
+            if (withProducts.contains(orderRecord.Id)) {
+                orderRecord.Status = STATUS_ACTIVATED;
+            }
+        }
     }
 
     private static Boolean isNewlyRefunded(Order orderRecord, Order old) {

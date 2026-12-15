@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Activate_Only_When_Paid</fullName>
+    <active>true</active>
+    <description>An Order is Activated only when paid, as the Shopify sync does it. An Order already processed as paid (Loyalty Processed At set) may be activated again: the sync steps it back to Draft to change its products.</description>
+    <errorConditionFormula>ISPICKVAL(Status, &apos;Activated&apos;)
+&amp;&amp; (ISNEW() || ISCHANGED(Status))
+&amp;&amp; NOT(ISPICKVAL(Payment_Status__c, &apos;paid&apos;))
+&amp;&amp; ISBLANK(Loyalty_Processed_At__c)</errorConditionFormula>
+    <errorDisplayField>Status</errorDisplayField>
+    <errorMessage>An Order can be Activated only when its Payment Status is paid. Set Payment Status to paid to activate it.</errorMessage>
+</ValidationRule>

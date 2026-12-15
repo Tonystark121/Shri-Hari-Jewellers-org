@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Real-time Shopify order sync and Order Status / Payment Status kept in step.
+  Not deployed. Deploy with RunSpecifiedTests:
+    ShopifyOrderSyncBatchTest OrderTriggerHandlerTest OrderCancellationTest LoyaltyEngineTest
+    GiftVoucherRedemptionTest LeadConversionTransactionServiceTest ShreeHariTrailingSpendBatchTest
+    LoyaltyPointsExpiryBatchTest ShreeHariOrderRestResourceTest ShreeHariCheckoutServiceTest
+    ShreeHariAgentChatControllerTest
+  StagingOrderTrigger also calls ShreeHariOrderService (the ShreeHari agent's class, in UAT
+  but not in this repo): the target org must have it.
+-->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>OrderTriggerHandler</members>
+        <members>OrderTriggerHandlerTest</members>
+        <members>ShopifyOrderSyncBatch</members>
+        <members>ShopifyOrderSyncBatchTest</members>
+        <name>ApexClass</name>
+    </types>
+    <types>
+        <members>StagingOrderTrigger</members>
+        <name>ApexTrigger</name>
+    </types>
+    <types>
+        <members>Order.Activate_Only_When_Paid</members>
+        <name>ValidationRule</name>
+    </types>
+    <version>67.0</version>
+</Package>

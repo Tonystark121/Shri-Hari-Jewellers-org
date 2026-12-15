@@ -428,4 +428,97 @@ private class OrderTriggerHandlerTest {
         Assert.areEqual(10000.00, reload(acct.Id).Last_12M_Spend__c, 'Only the sale ever counted');
         Assert.areEqual(10000.00, reload(acct.Id).CLV__c);
     }
+    // =====================================================================
+    // Order Status follows Payment Status
+    // =====================================================================
+
+    /** A Draft order of `amount` with one Order Product, at the payment status given. */
+    private static Order draftWithProduct(Id accountId, Decimal amount, String paymentStatus) {
+        update new Pricebook2(Id = Test.getStandardPricebookId(), IsActive = true);
+        Product2 item = new Product2(Name = 'Ring', IsActive = true);
+        insert as system item;
+        PricebookEntry price = new PricebookEntry(
+            Pricebook2Id = Test.getStandardPricebookId(), Product2Id = item.Id, UnitPrice = amount, IsActive = true
+        );
+        insert as system price;
+
+        Order sale = purchase(accountId, amount, 0);
+        sale.Payment_Status__c = paymentStatus;
+        sale.Pricebook2Id = Test.getStandardPricebookId();
+        insert as system sale;
+        insert as system new OrderItem(OrderId = sale.Id, PricebookEntryId = price.Id, Quantity = 1, UnitPrice = amount);
+        return sale;
+    }
+
+    private static String statusOf(Id orderId) {
+        return [SELECT Status FROM Order WHERE Id = :orderId WITH SYSTEM_MODE].Status;
+    }
+
+    /** A Draft order marked paid by hand is Activated in the same save, and earns. */
+    @IsTest
+    static void aDraftOrderMarkedPaidIsActivated() {
+        Account acct = household('Paid Later', null);
+        insert acct;
+        Order sale = draftWithProduct(acct.Id, 10000.00, 'pending');
+
+        Test.startTest();
+        update as system new Order(Id = sale.Id, Payment_Status__c = 'paid');
+        Test.stopTest();
+
+        Assert.areEqual('Activated', statusOf(sale.Id), 'Paid means a completed sale');
+        Assert.isNotNull(reloadOrder(sale.Id).Loyalty_Processed_At__c, 'It earned on the same save');
+        Assert.areEqual(1, [SELECT COUNT() FROM Loyalty_Transaction__c WHERE Transaction_Type__c = 'Earn' WITH SYSTEM_MODE]);
+    }
+
+    /** A Draft order without products marked paid stays in Draft: the platform cannot activate it. */
+    @IsTest
+    static void aDraftOrderWithoutProductsMarkedPaidStaysInDraft() {
+        Account acct = household('No Lines', null);
+        insert acct;
+        Order sale = purchase(acct.Id, 10000.00, 0);
+        sale.Payment_Status__c = 'pending';
+        insert as system sale;
+
+        Test.startTest();
+        update as system new Order(Id = sale.Id, Payment_Status__c = 'paid');
+        Test.stopTest();
+
+        Assert.areEqual('Draft', statusOf(sale.Id), 'Nothing to activate');
+        Assert.isNotNull(reloadOrder(sale.Id).Loyalty_Processed_At__c, 'It still earns, as before');
+    }
+
+    /** An order that is not paid cannot be Activated by hand (validation rule Activate_Only_When_Paid). */
+    @IsTest
+    static void anOrderCannotBeActivatedUnlessPaid() {
+        Account acct = household('Too Early', null);
+        insert acct;
+        Order sale = draftWithProduct(acct.Id, 10000.00, 'pending');
+
+        Test.startTest();
+        Database.SaveResult result = Database.update(new Order(Id = sale.Id, Status = 'Activated'), false, AccessLevel.SYSTEM_MODE);
+        Test.stopTest();
+
+        Assert.isFalse(result.isSuccess(), 'Refused');
+        Assert.isTrue(result.getErrors()[0].getMessage().contains('only when its Payment Status is paid'), result.getErrors()[0].getMessage());
+        Assert.areEqual('Draft', statusOf(sale.Id));
+        Assert.isNull(reloadOrder(sale.Id).Loyalty_Processed_At__c, 'Nothing earned');
+    }
+
+    /** An order already processed as paid may be activated again whatever its payment status now (the sync steps back to change lines). */
+    @IsTest
+    static void aProcessedOrderCanBeActivatedAgain() {
+        Account acct = household('Changed Lines', null);
+        insert acct;
+        Order sale = draftWithProduct(acct.Id, 10000.00, 'paid');
+        update as system new Order(Id = sale.Id, Status = 'Activated');
+        update as system new Order(Id = sale.Id, Payment_Status__c = 'partially_refunded');
+
+        Test.startTest();
+        update as system new Order(Id = sale.Id, Status = 'Draft');
+        update as system new Order(Id = sale.Id, Status = 'Activated');
+        Test.stopTest();
+
+        Assert.areEqual('Activated', statusOf(sale.Id), 'Re-activated');
+        Assert.areEqual(1, [SELECT COUNT() FROM Loyalty_Transaction__c WHERE Transaction_Type__c = 'Earn' WITH SYSTEM_MODE], 'Earned once');
+    }
 }

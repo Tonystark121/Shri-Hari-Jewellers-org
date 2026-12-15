@@ -58,6 +58,15 @@
  * Failed record is processed again once its Processing Status is set back
  * to New.
  *
+ * Real time: StagingOrderTrigger calls startForSavedRecords when a staging
+ * record with a Shopify order id arrives (or is set back to New), and a run
+ * starts at once - the same batch, so the behaviour is exactly the same and
+ * records are still handled one run at a time, in the order they arrived.
+ * A record that arrives while a run is going is picked up by a new run when
+ * that one finishes. Every run re-reads its records under a lock and leaves
+ * one that another run has already handled, so a record is never processed
+ * twice. The 15-minute schedule stays as the safety net.
+ *
  * Schedulable: each run starts one batch, unless one is still running.
  * Runs in system mode, so it does not depend on the access of the user who
  * scheduled it.
@@ -98,6 +107,20 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
     @TestVisible
     private static String failLineForTest;
 
+    /**
+     * Apex tests insert staging records all the time, and a test may start
+     * only one batch: the trigger and the finish chain start runs in a test
+     * only when the test asks for it.
+     */
+    @TestVisible
+    private static Boolean startInTests = false;
+
+    /**
+     * When this run was queued. Records saved as New after it may have
+     * missed its query, so finish starts another run for them.
+     */
+    private final Datetime queuedAt = System.now();
+
     // =====================================================================
     // Scheduling
     // =====================================================================
@@ -108,15 +131,74 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
 
     /** Starts a batch, unless one is already queued or running. Returns the job id, or null. */
     public static Id run() {
+        return run(null);
+    }
+
+    /** As run(), not counting the job that is calling it (a run starting the next from its finish). */
+    private static Id run(Id callingJobId) {
         Integer active = [
             SELECT COUNT()
             FROM AsyncApexJob
             WHERE JobType = 'BatchApex'
               AND ApexClass.Name = 'ShopifyOrderSyncBatch'
               AND Status IN ('Holding', 'Queued', 'Preparing', 'Processing')
+              AND Id != :callingJobId
             WITH SYSTEM_MODE
         ];
         return active > 0 ? null : Database.executeBatch(new ShopifyOrderSyncBatch(), SCOPE_SIZE);
+    }
+
+    // =====================================================================
+    // Real time: called by StagingOrderTrigger
+    // =====================================================================
+
+    /**
+     * Starts a run when one of these staging records is waiting to be
+     * processed: saved as New with a Shopify order id - a new record, one
+     * set back to New to retry it, or one that has just been given its
+     * Shopify order id. oldRows is null on insert.
+     *
+     * Nothing starts:
+     *   - for a record without a Shopify order id (a shopping session the
+     *     ShreeHari agent opened before checkout): there is no order yet;
+     *   - while a run is already queued or going: it, or the run its finish
+     *     starts, picks the record up;
+     *   - inside a batch or a future method, where a batch cannot be
+     *     started: the running batch's finish, or the schedule, picks it up.
+     *
+     * Never fails the save of the staging record: a run that cannot be
+     * started is written to the Integration Log, and the schedule picks the
+     * record up.
+     */
+    public static void startForSavedRecords(List<Staging_Order__c> rows, Map<Id, Staging_Order__c> oldRows) {
+        if (!waitingAmong(rows, oldRows) || !canStartHere()) {
+            return;
+        }
+        try {
+            run();
+        } catch (Exception e) {
+            IntegrationLogService.logError(IntegrationLogService.API_ORDER, 'ShopifyOrderSyncBatch', 'startForSavedRecords', e);
+        }
+    }
+
+    private static Boolean waitingAmong(List<Staging_Order__c> rows, Map<Id, Staging_Order__c> oldRows) {
+        for (Staging_Order__c row : rows) {
+            if (row.Processing_Status__c != STATUS_NEW || String.isBlank(row.Id__c)) {
+                continue;
+            }
+            Staging_Order__c old = oldRows == null ? null : oldRows.get(row.Id);
+            if (old == null || old.Processing_Status__c != STATUS_NEW || String.isBlank(old.Id__c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Boolean canStartHere() {
+        if (System.isBatch() || System.isFuture()) {
+            return false;
+        }
+        return !Test.isRunningTest() || startInTests;
     }
 
     /**
@@ -147,6 +229,12 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
     /** The staging records waiting to be processed, oldest first. */
     @TestVisible
     private static String pendingQuery() {
+        return selectFields()
+            + 'WHERE Processing_Status__c = \'' + STATUS_NEW + '\' '
+            + 'ORDER BY CreatedDate, Id';
+    }
+
+    private static String selectFields() {
         return 'SELECT Id, Name, CreatedDate, Id__c, Name__c, Financial_Status__c, Fulfillment_Status__c, '
             + 'Cancelled__c, Cancelled_At__c, Cancel_Reason__c, Created_At__c, Confirmation_Number__c, Note__c, Pickup_In_Store__c, '
             + 'Total_Price__c, Line_Items_Subtotal_Price__c, Subtotal_Price__c, Total_Discounts__c, Tax_Price__c, '
@@ -154,12 +242,32 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             + 'Total_Refunded_Amount__c, Customer__c, Email__c, Phone__c, Billing_Address__c, '
             + 'Shipping_Address__c, Line_Items__c, Discount_Applications__c, Transactions__c, '
             + 'Additional_Properties__c '
-            + 'FROM Staging_Order__c '
-            + 'WHERE Processing_Status__c = \'' + STATUS_NEW + '\' '
-            + 'ORDER BY CreatedDate, Id';
+            + 'FROM Staging_Order__c ';
     }
 
-    public void execute(Database.BatchableContext context, List<Staging_Order__c> rows) {
+    public void execute(Database.BatchableContext context, List<Staging_Order__c> scope) {
+
+        // Read again under a lock, and only what is still New: two runs can
+        // overlap (one started by the trigger while the schedule starts
+        // another), and a record the other run has already handled is left
+        // as it is.
+        Set<Id> scopeIds = new Map<Id, Staging_Order__c>(scope).keySet();
+        Map<Id, Staging_Order__c> locked = new Map<Id, Staging_Order__c>((List<Staging_Order__c>) Database.query(
+            selectFields()
+                + 'WHERE Id IN :scopeIds AND Processing_Status__c = \'' + STATUS_NEW + '\' '
+                + 'FOR UPDATE',
+            AccessLevel.SYSTEM_MODE
+        ));
+        // In the order the run read them (oldest first).
+        List<Staging_Order__c> rows = new List<Staging_Order__c>();
+        for (Staging_Order__c row : scope) {
+            if (locked.containsKey(row.Id)) {
+                rows.add(locked.get(row.Id));
+            }
+        }
+        if (rows.isEmpty()) {
+            return;
+        }
 
         // One Shopify order, one winner: the newest record of each order in
         // this chunk is handled; the others are superseded.
@@ -213,8 +321,26 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         Database.update(results, false, AccessLevel.SYSTEM_MODE);
     }
 
+    /**
+     * A staging record saved as New while this run was going may have
+     * missed its query: another run starts for it. Only records saved after
+     * this run was queued count (a second earlier, as the saved time has no
+     * milliseconds), so a record that keeps failing a whole run does not
+     * start run after run.
+     */
     public void finish(Database.BatchableContext context) {
-        System.debug('ShopifyOrderSyncBatch completed.');
+        Datetime since = queuedAt.addSeconds(-1);
+        Integer arrived = [
+            SELECT COUNT()
+            FROM Staging_Order__c
+            WHERE Processing_Status__c = :STATUS_NEW
+              AND Id__c != null
+              AND LastModifiedDate >= :since
+            WITH SYSTEM_MODE
+        ];
+        if (arrived > 0 && (!Test.isRunningTest() || startInTests)) {
+            run(context == null ? null : context.getJobId());
+        }
     }
 
     /**

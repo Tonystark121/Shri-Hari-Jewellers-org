@@ -1311,6 +1311,123 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual('Processed', result(row.Id).Processing_Status__c, 'Error: ' + result(row.Id).Processing_Error__c);
     }
 
+    // =====================================================================
+    // Real time: StagingOrderTrigger starts a run
+    // =====================================================================
+
+    private static Integer syncJobs() {
+        return [SELECT COUNT() FROM AsyncApexJob WHERE JobType = 'BatchApex' AND ApexClass.Name = 'ShopifyOrderSyncBatch'];
+    }
+
+    /** A Shopify order is processed as soon as it arrives, by the same batch. */
+    @IsTest
+    static void aShopifyOrderIsProcessedAsSoonAsItArrives() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        ShopifyOrderSyncBatch.startInTests = true;
+
+        Test.startTest();
+        Staging_Order__c row = send(stage('6101', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 100000) }, '2026-11-18T05:29:52Z'));
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Processed without waiting for the schedule. Error: ' + done.Processing_Error__c);
+        Assert.areEqual('Activated', orderOf(row.Id).Status, 'Exactly as the batch does it');
+        Assert.areEqual(1, syncJobs(), 'One run');
+    }
+
+    /** A shopping session of the ShreeHari agent has no Shopify order yet: nothing starts, the record waits. */
+    @IsTest
+    static void aRecordWithoutAShopifyOrderIdStartsNothing() {
+        ShopifyOrderSyncBatch.startInTests = true;
+        Staging_Order__c session = stage(null, 'pending', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 100000) }, null);
+
+        Test.startTest();
+        send(session);
+        Test.stopTest();
+
+        Assert.areEqual(0, syncJobs(), 'No run for a record without a Shopify order id');
+        Assert.areEqual('New', result(session.Id).Processing_Status__c, 'Left as it is');
+    }
+
+    /** A Failed record set back to New is processed again at once. */
+    @IsTest
+    static void aRecordSetBackToNewIsProcessedAgain() {
+        makeCustomer();
+        Staging_Order__c row = send(stage('6102', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 100000) }, null));
+        process();
+        Assert.areEqual('Failed', result(row.Id).Processing_Status__c, 'The product is not loaded yet');
+
+        product('45001', 'OSB-SKU-1', 999);
+        ShopifyOrderSyncBatch.startInTests = true;
+
+        Test.startTest();
+        update as system new Staging_Order__c(Id = row.Id, Processing_Status__c = 'New');
+        Test.stopTest();
+
+        Staging_Order__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Retried as soon as it was set back to New. Error: ' + done.Processing_Error__c);
+        Assert.isNotNull(done.Order__c, 'The Order is created');
+    }
+
+    /** Two runs overlapping: a record the other run has already handled is left alone. */
+    @IsTest
+    static void aRecordAnotherRunHandledIsLeftAlone() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c row = send(stage('6103', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 100000) }, null));
+        List<Staging_Order__c> sameScope = (List<Staging_Order__c>) Database.query(
+            ShopifyOrderSyncBatch.pendingQuery(), AccessLevel.SYSTEM_MODE
+        );
+
+        Test.startTest();
+        process();
+        Id orderId = result(row.Id).Order__c;
+        new ShopifyOrderSyncBatch().execute((Database.BatchableContext) null, sameScope);
+        Test.stopTest();
+
+        Assert.areEqual(1, [SELECT COUNT() FROM Order WHERE Shopify_Order_Id__c = '6103'], 'Never a second Order');
+        Assert.areEqual('Processed', result(row.Id).Processing_Status__c, 'Not touched again');
+        Assert.areEqual(orderId, result(row.Id).Order__c, 'Still on the first Order');
+        Assert.areEqual(1, [SELECT COUNT() FROM Loyalty_Transaction__c WHERE Order__c = :orderId AND Transaction_Type__c = 'Earn'],
+            'Earned once');
+    }
+
+    /** A record that arrives while a run is going gets a run of its own when that one finishes. */
+    @IsTest
+    static void aRecordArrivingDuringARunIsPickedUpWhenItFinishes() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        ShopifyOrderSyncBatch running = new ShopifyOrderSyncBatch();
+        Staging_Order__c row = send(stage('6104', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 100000) }, null));
+        Assert.areEqual(0, syncJobs(), 'In a test the trigger starts nothing unless asked');
+
+        ShopifyOrderSyncBatch.startInTests = true;
+        Test.startTest();
+        running.finish(null);
+        Test.stopTest();
+
+        Assert.areEqual(1, syncJobs(), 'The finishing run started the next');
+        Assert.areEqual('Processed', result(row.Id).Processing_Status__c, 'Error: ' + result(row.Id).Processing_Error__c);
+    }
+
+    /** Nothing new since the run was queued: no further run. */
+    @IsTest
+    static void aRunWithNothingLeftStartsNoOther() {
+        ShopifyOrderSyncBatch.startInTests = true;
+
+        Test.startTest();
+        new ShopifyOrderSyncBatch().finish(null);
+        Test.stopTest();
+
+        Assert.areEqual(0, syncJobs(), 'Nothing waiting, nothing started');
+    }
+
     @IsTest
     static void scheduleEvery15MinutesCreatesFourJobs() {
         Test.startTest();
