@@ -439,18 +439,73 @@ private class LoyaltyEngineTest {
         );
     }
 
-    /** There is no minimum: POS decided, so a 40 point redemption is recorded. */
+    /** Fewer than 100 points cannot be redeemed, even when the customer holds them: the bill is refused and nothing changes. */
     @IsTest
-    static void testASmallRedemptionIsRecorded() {
+    static void testARedemptionBelowTheMinimumIsRefused() {
         Account acct = household('Small Spend', 5000);
         insert acct;
-        withPoints(acct.Id, 99);
+        withPoints(acct.Id, 500);
 
         Test.startTest();
+        String error = saveError(bill(acct.Id, 1000, 99));
+        Test.stopTest();
+
+        Assert.isTrue(error.contains('Points Redeemed (99) is below the minimum of 100 points'), error);
+        Assert.areEqual(0, [SELECT COUNT() FROM Order], 'The bill is not saved');
+        Assert.areEqual(500, loyaltyFor(acct.Id).Points_Balance__c, 'The balance is untouched');
+    }
+
+    /** Exactly the minimum is accepted, on a bill without any gift voucher. */
+    @IsTest
+    static void testTheMinimumItselfCanBeRedeemed() {
+        Account acct = household('Just Enough', 5000);
+        insert acct;
+        withPoints(acct.Id, 100);
+
+        Test.startTest();
+        insert as system bill(acct.Id, 1000, 100);
+        Test.stopTest();
+
+        Assert.areEqual(100, loyaltyFor(acct.Id).Total_Points_Redeemed__c, 'The 100 points are spent');
+    }
+
+    /** The minimum follows the setting; 0 means there is none. */
+    @IsTest
+    static void testTheMinimumFollowsTheSetting() {
+        Account acct = household('New Rule', 5000);
+        insert acct;
+        withPoints(acct.Id, 500);
+
+        Test.startTest();
+        LoyaltyEngine.minimumRedemptionForTest = 200;
+        String belowNew = saveError(bill(acct.Id, 1000, 150));
+        LoyaltyEngine.minimumRedemptionForTest = 0;
         insert as system bill(acct.Id, 1000, 40);
         Test.stopTest();
 
-        Assert.areEqual(40, loyaltyFor(acct.Id).Total_Points_Redeemed__c, 'Below the old 100 point minimum, still recorded');
+        Assert.isTrue(belowNew.contains('below the minimum of 200 points'), belowNew);
+        Assert.areEqual(40, loyaltyFor(acct.Id).Total_Points_Redeemed__c, 'No minimum: 40 points are spent');
+    }
+
+    /** One refused bill does not stop the others saved with it. */
+    @IsTest
+    static void testOnlyTheBillBelowTheMinimumIsRefused() {
+        Account acct = household('Mixed Save', 5000);
+        insert acct;
+        withPoints(acct.Id, 500);
+
+        Test.startTest();
+        List<Database.SaveResult> results = Database.insert(
+            new List<Order>{ bill(acct.Id, 1000, 50), bill(acct.Id, 1000, 100), bill(acct.Id, 1000, 0) },
+            false,
+            AccessLevel.SYSTEM_MODE
+        );
+        Test.stopTest();
+
+        Assert.isFalse(results[0].isSuccess(), '50 is refused');
+        Assert.isTrue(results[1].isSuccess(), '100 is accepted');
+        Assert.isTrue(results[2].isSuccess(), 'A bill without points has no minimum');
+        Assert.areEqual(100, loyaltyFor(acct.Id).Total_Points_Redeemed__c, 'Only the 100 points are spent');
     }
 
     /**

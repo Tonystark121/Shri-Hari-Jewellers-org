@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Minimum_Redeemable_Points__c</fullName>
+    <description>The fewest loyalty points that can be redeemed on one order. LoyaltyEngine refuses a paid order with fewer, however it is saved. 0 = no minimum; blank = 100. When this is changed, change the 100 in the Points Redeemed check and messages of the flows New Order and Convert Lead too: the screens check it early, before saving.</description>
+    <externalId>false</externalId>
+    <fieldManageability>DeveloperControlled</fieldManageability>
+    <inlineHelpText>The fewest points that can be redeemed on one order. Keep the Points Redeemed check in the flows New Order and Convert Lead on the same number.</inlineHelpText>
+    <label>Minimum Redeemable Points</label>
+    <precision>6</precision>
+    <required>false</required>
+    <scale>0</scale>
+    <type>Number</type>
+    <unique>false</unique>
+</CustomField>

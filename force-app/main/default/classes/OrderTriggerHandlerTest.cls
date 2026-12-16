@@ -282,7 +282,7 @@ private class OrderTriggerHandlerTest {
         insert acct;
         Order sale = purchase(acct.Id, 10000.00, 0);
         sale.Payment_Status__c = 'pending';
-        sale.Points_Redeemed__c = 50;
+        sale.Points_Redeemed__c = 150;
         insert as system sale;
 
         Test.startTest();
@@ -297,6 +297,103 @@ private class OrderTriggerHandlerTest {
         );
         Assert.areEqual('pending', reloadOrder(sale.Id).Payment_Status__c, 'The update is refused');
         Assert.isNull(reloadOrder(sale.Id).Loyalty_Processed_At__c, 'Not processed');
+    }
+
+    // =====================================================================
+    // The same rules for every source
+    // =====================================================================
+
+    /** The same bill gives the same Net Amount, points and spend whichever channel it comes from. */
+    @IsTest
+    static void everyChannelIsTreatedTheSame() {
+        List<String> channels = new List<String>{ 'Store', 'POS', 'Shopify', null };
+        List<Account> accounts = new List<Account>();
+        for (Integer i = 0; i < channels.size(); i++) {
+            accounts.add(household('Channel ' + i, null));
+        }
+        insert accounts;
+        List<Order> sales = new List<Order>();
+        for (Integer i = 0; i < channels.size(); i++) {
+            Order sale = purchase(accounts[i].Id, 10000.00, 1);
+            sale.Channel__c = channels[i];
+            sales.add(sale);
+        }
+
+        Test.startTest();
+        insert as system sales;
+        Test.stopTest();
+
+        for (Integer i = 0; i < channels.size(); i++) {
+            Assert.areEqual(10000.00, reloadOrder(sales[i].Id).Net_Amount__c, 'Net Amount, ' + channels[i]);
+            Assert.areEqual(
+                200,
+                [SELECT Points_Balance__c FROM Loyalty_Record__c WHERE Account__c = :accounts[i].Id WITH SYSTEM_MODE].Points_Balance__c,
+                'Silver 2%, ' + channels[i]
+            );
+            Assert.areEqual(
+                10000.00,
+                [SELECT Last_12M_Spend__c FROM Account WHERE Id = :accounts[i].Id WITH SYSTEM_MODE].Last_12M_Spend__c,
+                'Spend, ' + channels[i]
+            );
+        }
+    }
+
+    /** A paid order without a Bill Amount would never earn, so it is refused - created paid, or marked paid later. */
+    @IsTest
+    static void aPaidOrderNeedsABillAmount() {
+        Account acct = household('No Amount', null);
+        insert acct;
+        Order createdPaid = purchase(acct.Id, null, 0);
+        Order paidLater = purchase(acct.Id, null, 0);
+        paidLater.Payment_Status__c = 'pending';
+
+        Test.startTest();
+        Database.SaveResult onInsert = Database.insert(createdPaid, false, AccessLevel.SYSTEM_MODE);
+        insert as system paidLater;
+        paidLater.Payment_Status__c = 'paid';
+        Database.SaveResult onUpdate = Database.update(paidLater, false, AccessLevel.SYSTEM_MODE);
+        paidLater.Bill_Amount__c = 10000;
+        update as system paidLater;
+        Test.stopTest();
+
+        Assert.areEqual(OrderTriggerHandler.BILL_AMOUNT_REQUIRED, onInsert.getErrors()[0].getMessage());
+        Assert.areEqual(OrderTriggerHandler.BILL_AMOUNT_REQUIRED, onUpdate.getErrors()[0].getMessage());
+        Assert.areEqual(
+            200,
+            [SELECT Points_Balance__c FROM Loyalty_Record__c WHERE Account__c = :acct.Id WITH SYSTEM_MODE].Points_Balance__c,
+            'Earns once the amount is entered'
+        );
+    }
+
+    /** A paid order without a Purchase Date was bought today, so it counts in Last 12 Month Spend. */
+    @IsTest
+    static void aMissingPurchaseDateIsToday() {
+        Account acct = household('No Date', null);
+        insert acct;
+        Order sale = purchase(acct.Id, 10000.00, 0);
+        sale.Purchase_Date__c = null;
+
+        Test.startTest();
+        insert as system sale;
+        Test.stopTest();
+
+        Datetime saved = [SELECT Purchase_Date__c FROM Order WHERE Id = :sale.Id WITH SYSTEM_MODE].Purchase_Date__c;
+        Assert.areEqual(Date.today(), saved.date(), 'Today');
+        Assert.areEqual(
+            10000.00,
+            [SELECT Last_12M_Spend__c FROM Account WHERE Id = :acct.Id WITH SYSTEM_MODE].Last_12M_Spend__c,
+            'Counted'
+        );
+    }
+
+    /** A paid order without a customer has nobody to earn the points. */
+    @IsTest
+    static void aPaidOrderNeedsACustomer() {
+        Test.startTest();
+        Database.SaveResult result = Database.insert(purchase(null, 10000.00, 0), false, AccessLevel.SYSTEM_MODE);
+        Test.stopTest();
+
+        Assert.isFalse(result.isSuccess(), 'Refused');
     }
 
     // =====================================================================

@@ -89,6 +89,13 @@ public with sharing class LoyaltyEngine {
     @TestVisible
     private static Integer cancellationPeriodForTest;
 
+    /** The fewest points a bill can redeem when the setting is missing. */
+    private static final Integer DEFAULT_MINIMUM_REDEMPTION = 100;
+
+    /** Test only: the minimum redemption. Tests that do not set it use the default (100). */
+    @TestVisible
+    private static Integer minimumRedemptionForTest;
+
     /** Ledger types that are lots: points that can be spent and that expire. */
     public static final Set<String> LOT_TYPES = new Set<String>{ LEDGER_TYPE_EARN, LEDGER_TYPE_BONUS, LEDGER_TYPE_RESTORED };
 
@@ -132,8 +139,9 @@ public with sharing class LoyaltyEngine {
      * For each bill, in chronological order:
      *
      *   1. Take the points POS reported as redeemed (Points Redeemed). A
-     *      bill reporting more than the customer can use on the bill date is
-     *      rejected with the reason.
+     *      bill reporting fewer than the minimum (minimumRedeemablePoints),
+     *      or more than the customer can use on the bill date, is rejected
+     *      with the reason.
      *   2. Consume eligible earning lots, oldest first.
      *   3. Create the Redeemed event.
      *   4. Calculate the points earned on the Net Amount.
@@ -237,6 +245,7 @@ public with sharing class LoyaltyEngine {
         // today: the day the order became paid.
         Integer holdDays = cancellationPeriodDays();
         Boolean held = holdDays > 0;
+        Integer minimumRedemption = minimumRedeemablePoints();
 
         // Existing lots a redemption touched - only these are updated.
         Map<Id, Loyalty_Transaction__c> consumedLots = new Map<Id, Loyalty_Transaction__c>();
@@ -278,6 +287,15 @@ public with sharing class LoyaltyEngine {
             // -----------------------------------------------------
 
             Integer pointsRedeemed = whole(transactionRecord.Points_Redeemed__c);
+
+            if (pointsRedeemed > 0 && pointsRedeemed < minimumRedemption) {
+                transactionRecord.addError(
+                    'The bill was not saved: Points Redeemed (' + pointsRedeemed + ') is below the minimum of '
+                    + minimumRedemption + ' points that can be redeemed. Enter ' + minimumRedemption
+                    + ' or more, or 0 when none were redeemed.'
+                );
+                continue;
+            }
 
             if (pointsRedeemed > 0) {
 
@@ -415,6 +433,25 @@ public with sharing class LoyaltyEngine {
         return setting == null || setting.Cancellation_Period_Days__c == null
             ? DEFAULT_CANCELLATION_PERIOD_DAYS
             : Math.max(0, setting.Cancellation_Period_Days__c.intValue());
+    }
+
+    /**
+     * The fewest points a bill can redeem. From Loyalty_General_Setting__mdt
+     * "Default"; 100 when the setting is missing or blank; 0 means there is
+     * no minimum. Checked here, so it holds for every paid Order however it
+     * is saved - the screens, the API, a data load or a direct edit.
+     */
+    public static Integer minimumRedeemablePoints() {
+        if (minimumRedemptionForTest != null) {
+            return minimumRedemptionForTest;
+        }
+        if (Test.isRunningTest()) {
+            return DEFAULT_MINIMUM_REDEMPTION; // tests do not depend on the org's setting
+        }
+        Loyalty_General_Setting__mdt setting = Loyalty_General_Setting__mdt.getInstance(GENERAL_SETTING);
+        return setting == null || setting.Minimum_Redeemable_Points__c == null
+            ? DEFAULT_MINIMUM_REDEMPTION
+            : Math.max(0, setting.Minimum_Redeemable_Points__c.intValue());
     }
 
     /**

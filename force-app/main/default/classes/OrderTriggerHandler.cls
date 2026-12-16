@@ -75,12 +75,18 @@ public without sharing class OrderTriggerHandler {
     @TestVisible
     private static final String CANNOT_REOPEN = 'A cancelled Order cannot be set back to another status.';
 
+    @TestVisible
+    private static final String CUSTOMER_REQUIRED = 'The bill was not saved: a paid order needs a customer. Select the Account.';
+
+    @TestVisible
+    private static final String BILL_AMOUNT_REQUIRED = 'The bill was not saved: a paid order needs a Bill Amount. Enter the total the customer was billed.';
+
     public static void beforeInsert(List<Order> newOrders) {
 
         List<Order> due = dueOnInsert(newOrders);
 
         if (!due.isEmpty()) {
-            GiftVoucherRedemption.beforeSave(due);
+            GiftVoucherRedemption.beforeSave(completeBills(due));
         }
     }
 
@@ -102,7 +108,7 @@ public without sharing class OrderTriggerHandler {
         List<Order> due = dueOnUpdate(newOrders, oldOrders);
 
         if (!due.isEmpty()) {
-            GiftVoucherRedemption.beforeSave(due);
+            GiftVoucherRedemption.beforeSave(completeBills(due));
         }
 
         List<Order> processed = new List<Order>();
@@ -278,6 +284,36 @@ public without sharing class OrderTriggerHandler {
             }
         }
         return accountIds;
+    }
+
+    /**
+     * The bill details every sale needs before it earns, whatever created the
+     * order - the New Order and Convert Lead screens, the Shopify sync, a
+     * user on the Order itself, the API or a data load:
+     *   - a customer and a Bill Amount: refused without them, because the
+     *     order is processed only once and would never earn (0 is allowed);
+     *   - a Purchase Date: today when none was given. Without one the sale
+     *     would earn but be missing from Last 12 Month Spend.
+     * Returns the orders that are complete.
+     */
+    private static List<Order> completeBills(List<Order> due) {
+
+        List<Order> complete = new List<Order>();
+
+        for (Order orderRecord : due) {
+            if (orderRecord.AccountId == null) {
+                orderRecord.addError(CUSTOMER_REQUIRED);
+            } else if (orderRecord.Bill_Amount__c == null) {
+                orderRecord.addError(BILL_AMOUNT_REQUIRED);
+            } else {
+                if (orderRecord.Purchase_Date__c == null) {
+                    orderRecord.Purchase_Date__c = Datetime.now();
+                }
+                complete.add(orderRecord);
+            }
+        }
+
+        return complete;
     }
 
     /** The orders inserted already paid, not yet processed and not cancelled. */
