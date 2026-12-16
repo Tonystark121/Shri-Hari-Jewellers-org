@@ -3,6 +3,44 @@
     <apiVersion>62.0</apiVersion>
     <areMetricsLoggedToDataCloud>false</areMetricsLoggedToDataCloud>
     <assignments>
+        <description>Back to the form, as filled in, with the reason the Order was refused.</description>
+        <name>Set_Save_Problem</name>
+        <label>Set Save Problem</label>
+        <locationX>700</locationX>
+        <locationY>890</locationY>
+        <assignmentItems>
+            <assignToReference>Save_Problem</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Refusal_Reason</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Save_Problem</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Problem_To_Show</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Show_Save_Problem</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <booleanValue>true</booleanValue>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Show_Points_Problem</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Is_Points_Problem</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Order_Details</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
         <description>The customer Account's billing and shipping address go on the Order.</description>
         <name>Set_Addresses</name>
         <label>Set Addresses</label>
@@ -320,6 +358,20 @@
                 <booleanValue>true</booleanValue>
             </value>
         </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Show_Save_Problem</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <booleanValue>false</booleanValue>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Show_Points_Problem</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <booleanValue>false</booleanValue>
+            </value>
+        </assignmentItems>
         <connector>
             <targetReference>Order_Details</targetReference>
         </connector>
@@ -543,6 +595,20 @@
                 <booleanValue>false</booleanValue>
             </value>
         </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Show_Save_Problem</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <booleanValue>false</booleanValue>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Show_Points_Problem</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <booleanValue>false</booleanValue>
+            </value>
+        </assignmentItems>
         <connector>
             <targetReference>Get_Customer_Address</targetReference>
         </connector>
@@ -623,7 +689,7 @@
         </connector>
     </assignments>
     <assignments>
-        <description>Why the Order could not be saved, for the Error screen.</description>
+        <description>Why the Order could not be saved.</description>
         <name>Set_Save_Error</name>
         <label>Set Save Error</label>
         <locationX>968</locationX>
@@ -636,9 +702,42 @@
             </value>
         </assignmentItems>
         <connector>
-            <targetReference>Error_Screen</targetReference>
+            <targetReference>Can_Be_Corrected</targetReference>
         </connector>
     </assignments>
+    <decisions>
+        <description>A refusal by our own rules (points, voucher, purchase date) or a Bill Number already used is corrected on the form; anything else goes to the Error screen.</description>
+        <name>Can_Be_Corrected</name>
+        <label>Can It Be Corrected on the Form?</label>
+        <locationX>968</locationX>
+        <locationY>836</locationY>
+        <defaultConnector>
+            <targetReference>Error_Screen</targetReference>
+        </defaultConnector>
+        <defaultConnectorLabel>No</defaultConnectorLabel>
+        <rules>
+            <name>Correct_On_Form</name>
+            <conditionLogic>or</conditionLogic>
+            <conditions>
+                <leftValueReference>Error_Text</leftValueReference>
+                <operator>Contains</operator>
+                <rightValue>
+                    <stringValue>FIELD_CUSTOM_VALIDATION_EXCEPTION</stringValue>
+                </rightValue>
+            </conditions>
+            <conditions>
+                <leftValueReference>Error_Text</leftValueReference>
+                <operator>Contains</operator>
+                <rightValue>
+                    <stringValue>DUPLICATE_VALUE</stringValue>
+                </rightValue>
+            </conditions>
+            <connector>
+                <targetReference>Set_Save_Problem</targetReference>
+            </connector>
+            <label>Yes</label>
+        </rules>
+    </decisions>
     <decisions>
         <name>Is_Billing_Missing</name>
         <label>Is Billing Missing</label>
@@ -870,6 +969,30 @@
     </dynamicChoiceSets>
     <environments>Default</environments>
     <formulas>
+        <description>Why Salesforce refused the Order, without the technical wording around it.</description>
+        <name>Refusal_Reason</name>
+        <dataType>String</dataType>
+        <expression>IF(CONTAINS({!Error_Text}, &quot;DUPLICATE_VALUE&quot;), &quot;A bill with Bill Number &quot; &amp; {!Bill_Number_Input} &amp; &quot; already exists. Enter a different Bill Number.&quot;, SUBSTITUTE(MID({!Error_Text}, FIND(&quot;FIELD_CUSTOM_VALIDATION_EXCEPTION: &quot;, {!Error_Text}) + 35, FIND(&quot;. You can look up&quot;, {!Error_Text} &amp; &quot;. You can look up&quot;) - FIND(&quot;FIELD_CUSTOM_VALIDATION_EXCEPTION: &quot;, {!Error_Text}) - 35), &quot;The bill was not saved: &quot;, &quot;&quot;))</expression>
+    </formulas>
+    <formulas>
+        <description>True when more points were entered than the customer can use.</description>
+        <name>Is_Points_Problem</name>
+        <dataType>Boolean</dataType>
+        <expression>CONTAINS({!Error_Text}, &quot;more than the points this customer can use&quot;)</expression>
+    </formulas>
+    <formulas>
+        <description>The points the customer can use on this bill, as LoyaltyEngine reports them in its refusal.</description>
+        <name>Points_Available</name>
+        <dataType>String</dataType>
+        <expression>MID({!Save_Problem}, FIND(&quot; (&quot;, {!Save_Problem}, FIND(&quot;can use on&quot;, {!Save_Problem})) + 2, FIND(&quot;)&quot;, {!Save_Problem}, FIND(&quot;can use on&quot;, {!Save_Problem})) - FIND(&quot; (&quot;, {!Save_Problem}, FIND(&quot;can use on&quot;, {!Save_Problem})) - 2)</expression>
+    </formulas>
+    <formulas>
+        <description>The message for the form. Fewer than three digits means under 100, the minimum to redeem.</description>
+        <name>Problem_To_Show</name>
+        <dataType>String</dataType>
+        <expression>IF({!Is_Points_Problem}, IF(LEN({!Points_Available}) &lt; 3, &quot;This customer has &quot; &amp; {!Points_Available} &amp; &quot; points available, and at least 100 are needed to redeem. Change Points Redeemed to 0.&quot;, &quot;This customer has only &quot; &amp; {!Points_Available} &amp; &quot; points available. Enter &quot; &amp; {!Points_Available} &amp; &quot; or less (at least 100) in Points Redeemed, or 0 when none were redeemed.&quot;), {!Save_Problem})</expression>
+    </formulas>
+    <formulas>
         <description>True when the Account has no usable billing address.</description>
         <name>Billing_Is_Missing</name>
         <dataType>Boolean</dataType>
@@ -951,7 +1074,7 @@
         <locationX>440</locationX>
         <locationY>1538</locationY>
         <connector>
-            <targetReference>Get_Saved_Order</targetReference>
+            <targetReference>Order_Created</targetReference>
         </connector>
         <faultConnector>
             <targetReference>Set_Completion_Error</targetReference>
@@ -1098,36 +1221,6 @@
         <queriedFields>UnitPrice</queriedFields>
     </recordLookups>
     <recordLookups>
-        <description>Reads back the figures the system set on save: Voucher Discount, Points Redeemed and Net Amount.</description>
-        <name>Get_Saved_Order</name>
-        <label>Get Saved Order</label>
-        <locationX>176</locationX>
-        <locationY>1646</locationY>
-        <assignNullValuesIfNoRecordsFound>false</assignNullValuesIfNoRecordsFound>
-        <connector>
-            <targetReference>Success_Screen</targetReference>
-        </connector>
-        <faultConnector>
-            <targetReference>Success_Screen</targetReference>
-        </faultConnector>
-        <filterLogic>and</filterLogic>
-        <filters>
-            <field>Id</field>
-            <operator>EqualTo</operator>
-            <value>
-                <elementReference>Order_Record.Id</elementReference>
-            </value>
-        </filters>
-        <object>Order</object>
-        <outputReference>Saved_Order</outputReference>
-        <queriedFields>Id</queriedFields>
-        <queriedFields>OrderNumber</queriedFields>
-        <queriedFields>Bill_Amount__c</queriedFields>
-        <queriedFields>Voucher_Discount__c</queriedFields>
-        <queriedFields>Points_Redeemed__c</queriedFields>
-        <queriedFields>Net_Amount__c</queriedFields>
-    </recordLookups>
-    <recordLookups>
         <description>The Standard Price Book, which prices every Order Product.</description>
         <name>Get_Standard_Price_Book</name>
         <label>Get Standard Price Book</label>
@@ -1224,6 +1317,29 @@
         <connector>
             <targetReference>Are_Order_Details_Complete</targetReference>
         </connector>
+        <fields>
+            <name>Save_Problem_Message</name>
+            <fieldText>&lt;p&gt;&lt;strong style=&quot;color: rgb(186, 5, 23);&quot;&gt;⚠ The order was not saved.&lt;/strong&gt;&lt;span style=&quot;color: rgb(186, 5, 23);&quot;&gt; {!Save_Problem}&lt;/span&gt;&lt;/p&gt;</fieldText>
+            <fieldType>DisplayText</fieldType>
+            <styleProperties>
+                <verticalAlignment>
+                    <stringValue>top</stringValue>
+                </verticalAlignment>
+                <width>
+                    <stringValue>12</stringValue>
+                </width>
+            </styleProperties>
+            <visibilityRule>
+                <conditionLogic>and</conditionLogic>
+                <conditions>
+                    <leftValueReference>Show_Save_Problem</leftValueReference>
+                    <operator>EqualTo</operator>
+                    <rightValue>
+                        <booleanValue>true</booleanValue>
+                    </rightValue>
+                </conditions>
+            </visibilityRule>
+        </fields>
         <fields>
             <name>Missing_Details_Message</name>
             <fieldText>&lt;p&gt;&lt;strong style=&quot;color: rgb(186, 5, 23);&quot;&gt;⚠ Customer and at least one product are required.&lt;/strong&gt;&lt;span style=&quot;color: rgb(186, 5, 23);&quot;&gt; Select both to save the Order.&lt;/span&gt;&lt;/p&gt;</fieldText>
@@ -1514,7 +1630,7 @@
                     </defaultValue>
                     <fieldText>Points Redeemed</fieldText>
                     <fieldType>InputField</fieldType>
-                    <helpText>&lt;p&gt;Loyalty points the customer spent on this bill, as printed on the POS bill. 0 when none.&lt;/p&gt;</helpText>
+                    <helpText>&lt;p&gt;Loyalty points the customer spent on this bill, as printed on the POS bill: 100 or more, or 0 when none.&lt;/p&gt;</helpText>
                     <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>true</isRequired>
                     <scale>0</scale>
@@ -1527,9 +1643,32 @@
                         </width>
                     </styleProperties>
                     <validationRule>
-                        <errorMessage>&lt;p&gt;Points Redeemed must be a whole number of 0 or more, and not more than the bill after the voucher discount.&lt;/p&gt;</errorMessage>
-                        <formulaExpression>AND({!Points_Redeemed_Input} &gt;= 0, {!Points_Redeemed_Input} = FLOOR({!Points_Redeemed_Input}), {!Points_Redeemed_Input} &lt;= {!Bill_Amount_Input} - IF({!Voucher_Used_Input}, BLANKVALUE({!Voucher_Discount_Input}, 0), 0))</formulaExpression>
+                        <errorMessage>&lt;p&gt;At least 100 points are needed to redeem. Enter 100 or more (a whole number, not more than the bill after the voucher discount), or 0 when no points were redeemed.&lt;/p&gt;</errorMessage>
+                        <formulaExpression>AND(OR({!Points_Redeemed_Input} = 0, {!Points_Redeemed_Input} &gt;= 100), {!Points_Redeemed_Input} = FLOOR({!Points_Redeemed_Input}), {!Points_Redeemed_Input} &lt;= {!Bill_Amount_Input} - IF({!Voucher_Used_Input}, BLANKVALUE({!Voucher_Discount_Input}, 0), 0))</formulaExpression>
                     </validationRule>
+                </fields>
+                <fields>
+                    <name>Points_Problem_Message</name>
+                    <fieldText>&lt;p&gt;&lt;span style=&quot;color: rgb(186, 5, 23);&quot;&gt;{!Save_Problem}&lt;/span&gt;&lt;/p&gt;</fieldText>
+                    <fieldType>DisplayText</fieldType>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                    <visibilityRule>
+                        <conditionLogic>and</conditionLogic>
+                        <conditions>
+                            <leftValueReference>Show_Points_Problem</leftValueReference>
+                            <operator>EqualTo</operator>
+                            <rightValue>
+                                <booleanValue>true</booleanValue>
+                            </rightValue>
+                        </conditions>
+                    </visibilityRule>
                 </fields>
                 <fields>
                     <name>Voucher_Used_Input</name>
@@ -1805,17 +1944,27 @@
         <showHeader>true</showHeader>
     </screens>
     <screens>
-        <name>Success_Screen</name>
-        <label>Order Saved</label>
+        <description>The new Order opens straight away, then the flow finishes, so the New Order tab is an empty form the next time it is opened.</description>
+        <name>Order_Created</name>
+        <label>Open Order</label>
         <locationX>176</locationX>
-        <locationY>1754</locationY>
+        <locationY>1646</locationY>
         <allowBack>false</allowBack>
         <allowFinish>true</allowFinish>
         <allowPause>false</allowPause>
         <fields>
-            <name>Success_Message</name>
-            <fieldText>&lt;p&gt;&lt;strong style=&quot;font-size: 18px; color: rgb(46, 132, 74);&quot;&gt;✔ Order saved&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;&lt;strong&gt;Order:&lt;/strong&gt; &lt;a href=&quot;/{!Saved_Order.Id}&quot; target=&quot;_blank&quot;&gt;{!Saved_Order.OrderNumber}&lt;/a&gt;&lt;/p&gt;&lt;p&gt;&lt;strong&gt;Bill Amount:&lt;/strong&gt; ₹{!Saved_Order.Bill_Amount__c}&lt;/p&gt;&lt;p&gt;&lt;strong&gt;Voucher Discount:&lt;/strong&gt; ₹{!Saved_Order.Voucher_Discount__c}&lt;/p&gt;&lt;p&gt;&lt;strong&gt;Points Redeemed:&lt;/strong&gt; {!Saved_Order.Points_Redeemed__c}&lt;/p&gt;&lt;p&gt;&lt;strong&gt;Net Amount:&lt;/strong&gt; ₹{!Saved_Order.Net_Amount__c}&lt;/p&gt;</fieldText>
-            <fieldType>DisplayText</fieldType>
+            <name>Open_Created_Order</name>
+            <extensionName>c:recordRedirect</extensionName>
+            <fieldType>ComponentInstance</fieldType>
+            <inputParameters>
+                <name>recordToOpen</name>
+                <value>
+                    <elementReference>Order_Record.Id</elementReference>
+                </value>
+            </inputParameters>
+            <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
+            <isRequired>true</isRequired>
+            <storeOutputAutomatically>true</storeOutputAutomatically>
             <styleProperties>
                 <verticalAlignment>
                     <stringValue>top</stringValue>
@@ -1825,8 +1974,8 @@
                 </width>
             </styleProperties>
         </fields>
-        <showFooter>true</showFooter>
-        <showHeader>true</showHeader>
+        <showFooter>false</showFooter>
+        <showHeader>false</showHeader>
     </screens>
     <start>
         <locationX>50</locationX>
@@ -1836,6 +1985,36 @@
         </connector>
     </start>
     <status>Active</status>
+    <variables>
+        <description>Why the Order was refused, shown on the form.</description>
+        <name>Save_Problem</name>
+        <dataType>String</dataType>
+        <isCollection>false</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+    </variables>
+    <variables>
+        <description>True after the Order was refused for a reason that is corrected on the form.</description>
+        <name>Show_Save_Problem</name>
+        <dataType>Boolean</dataType>
+        <isCollection>false</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+        <value>
+            <booleanValue>false</booleanValue>
+        </value>
+    </variables>
+    <variables>
+        <description>True when that reason is more points than the customer can use.</description>
+        <name>Show_Points_Problem</name>
+        <dataType>Boolean</dataType>
+        <isCollection>false</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+        <value>
+            <booleanValue>false</booleanValue>
+        </value>
+    </variables>
     <variables>
         <description>The customer Account's billing and shipping address.</description>
         <name>Customer_Address</name>
@@ -1959,15 +2138,6 @@
         <isInput>false</isInput>
         <isOutput>false</isOutput>
         <objectType>PricebookEntry</objectType>
-    </variables>
-    <variables>
-        <description>The saved Order, read back for the success screen.</description>
-        <name>Saved_Order</name>
-        <dataType>SObject</dataType>
-        <isCollection>false</isCollection>
-        <isInput>false</isInput>
-        <isOutput>false</isOutput>
-        <objectType>Order</objectType>
     </variables>
     <variables>
         <description>Switch for the Loyalty Redemption section: true, because the loyalty module is live on Order. Set the default to false to hide it.</description>

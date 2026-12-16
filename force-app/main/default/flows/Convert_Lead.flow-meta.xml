@@ -1483,7 +1483,7 @@
                     </defaultValue>
                     <fieldText>Points Redeemed</fieldText>
                     <fieldType>InputField</fieldType>
-                    <helpText>&lt;p&gt;Loyalty points the customer spent on this bill, as printed on the POS bill. 0 when none.&lt;/p&gt;</helpText>
+                    <helpText>&lt;p&gt;Loyalty points the customer spent on this bill, as printed on the POS bill: 100 or more, or 0 when none.&lt;/p&gt;</helpText>
                     <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
                     <isRequired>true</isRequired>
                     <scale>0</scale>
@@ -1496,8 +1496,8 @@
                         </width>
                     </styleProperties>
                     <validationRule>
-                        <errorMessage>&lt;p&gt;Points Redeemed must be a whole number of 0 or more, and not more than the bill after the voucher discount.&lt;/p&gt;</errorMessage>
-                        <formulaExpression>AND({!Points_Redeemed_Input} &gt;= 0, {!Points_Redeemed_Input} = FLOOR({!Points_Redeemed_Input}), {!Points_Redeemed_Input} &lt;= {!Bill_Amount_Input} - IF({!Voucher_Used_Input}, BLANKVALUE({!Voucher_Discount_Input}, 0), 0))</formulaExpression>
+                        <errorMessage>&lt;p&gt;At least 100 points are needed to redeem. Enter 100 or more (a whole number, not more than the bill after the voucher discount), or 0 when no points were redeemed.&lt;/p&gt;</errorMessage>
+                        <formulaExpression>AND(OR({!Points_Redeemed_Input} = 0, {!Points_Redeemed_Input} &gt;= 100), {!Points_Redeemed_Input} = FLOOR({!Points_Redeemed_Input}), {!Points_Redeemed_Input} &lt;= {!Bill_Amount_Input} - IF({!Voucher_Used_Input}, BLANKVALUE({!Voucher_Discount_Input}, 0), 0))</formulaExpression>
                     </validationRule>
                 </fields>
                 <fields>
