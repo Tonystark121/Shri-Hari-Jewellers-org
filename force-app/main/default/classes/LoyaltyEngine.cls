@@ -528,6 +528,68 @@ public with sharing class LoyaltyEngine {
     }
 
     /**
+     * The bill of orders that already earned has changed (Net Amount moved):
+     * the points still Pending are calculated again on the new Net Amount.
+     *
+     * The rate is the one the points were earned under (Earning Rate on the
+     * row), not today's tier. The row keeps its release day. Points already
+     * released are never changed: they are the customer's, and may be spent.
+     *
+     * The Loyalty Records are locked first, so a release at the same moment
+     * is either finished (the row is no longer Pending and is left alone) or
+     * waits and releases the new points.
+     */
+    public static void recalculatePending( List<Order> repricedOrders ) {
+
+        if (repricedOrders == null || repricedOrders.isEmpty()) {
+            return;
+        }
+
+        Map<Id, Order> ordersById = new Map<Id, Order>(repricedOrders);
+
+        Set<Id> loyaltyIds = new Set<Id>();
+        for (Loyalty_Transaction__c row : [
+            SELECT Loyalty_Record__c FROM Loyalty_Transaction__c
+            WHERE Order__c IN :ordersById.keySet() AND Transaction_Type__c = :LEDGER_TYPE_EARN AND Status__c = :LEDGER_STATUS_PENDING
+            WITH SYSTEM_MODE
+        ]) {
+            loyaltyIds.add(row.Loyalty_Record__c);
+        }
+
+        if (loyaltyIds.isEmpty()) {
+            return;
+        }
+
+        List<Loyalty_Record__c> locked = [
+            SELECT Id FROM Loyalty_Record__c WHERE Id IN :loyaltyIds WITH SYSTEM_MODE FOR UPDATE
+        ];
+
+        List<Loyalty_Transaction__c> changedRows = new List<Loyalty_Transaction__c>();
+
+        // Read again under the lock: a release may have just changed a row.
+        for (Loyalty_Transaction__c row : [
+            SELECT Id, Order__c, Earning_Rate__c
+            FROM Loyalty_Transaction__c
+            WHERE Order__c IN :ordersById.keySet() AND Loyalty_Record__c IN :locked
+              AND Transaction_Type__c = :LEDGER_TYPE_EARN AND Status__c = :LEDGER_STATUS_PENDING
+            WITH SYSTEM_MODE
+        ]) {
+            Decimal netAmount = ordersById.get(row.Order__c).Net_Amount__c;
+            Integer points = pointsFor( netAmount, row.Earning_Rate__c );
+            changedRows.add(new Loyalty_Transaction__c(
+                Id = row.Id,
+                Points_Earned__c = points,
+                Remaining_Points__c = points,
+                Net_Loyalty_Amount__c = netAmount
+            ));
+        }
+
+        if (!changedRows.isEmpty()) {
+            update as system changedRows;
+        }
+    }
+
+    /**
      * Reverses the loyalty of orders that have just been cancelled or fully
      * refunded.
      *

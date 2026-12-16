@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Phone_Masked__c</fullName>
+    <description>Phone with all but the last 4 characters hidden (******3210), for users who may not see the full number. Blank when Phone is blank.</description>
+    <externalId>false</externalId>
+    <formula>IF(ISBLANK(Phone), &quot;&quot;, &quot;******&quot; &amp; RIGHT(TRIM(Phone), 4))</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+    <inlineHelpText>Only the last 4 digits are shown.</inlineHelpText>
+    <label>Phone (Masked)</label>
+    <required>false</required>
+    <type>Text</type>
+    <unique>false</unique>
+</CustomField>

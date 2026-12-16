@@ -149,7 +149,7 @@ The Order's Account is the customer's Account; Bill To Contact is the Contact.
 | Shipping Price | `shipping_price` ÷ 100 |
 | Total Duties | `total_duties` ÷ 100 (Shopify has sent none so far) |
 | Total Refunded Amount | `total_refunded_amount` ÷ 100 |
-| Discount Codes | Titles of `discount_code` discounts, comma separated (not automatic discounts) |
+| Discount Codes | Titles of `discount_code` and `manual` discounts, comma separated (not automatic discounts) |
 | Payment Gateway | Distinct gateway names of `transactions` |
 | Billing / Shipping address | `billing_address` / `shipping_address` |
 | Net Amount | Stamped by the trigger: Bill Amount − voucher discount − points redeemed (both 0 for Shopify) |

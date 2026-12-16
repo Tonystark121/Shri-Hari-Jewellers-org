@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomPermission xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description>Shows full Phone and WhatsApp numbers in the Lead screens (New Lead, Copy Lead, Convert Lead, Merge Leads, Update Phone / WhatsApp). Users without it see only the last 4 digits (******3210). Field access itself is controlled by field-level security.</description>
+    <isLicensed>false</isLicensed>
+    <label>View Full Phone Numbers</label>
+</CustomPermission>

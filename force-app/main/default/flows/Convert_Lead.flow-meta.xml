@@ -93,7 +93,7 @@
     <apiVersion>62.0</apiVersion>
     <areMetricsLoggedToDataCloud>false</areMetricsLoggedToDataCloud>
     <assignments>
-        <description>One Asset on the customer for the product: Product and Quantity from SKU Searcher. The bill's Order Products were saved by the service.</description>
+        <description>One Asset on the customer for the product: Product and Quantity from SKU Searcher. The bill&apos;s Order Products were saved by the service.</description>
         <name>Add_Line_Item_And_Asset</name>
         <label>Add Asset</label>
         <locationX>1496</locationX>
@@ -159,23 +159,6 @@
         </connector>
     </assignments>
     <assignments>
-        <description>Shows why nothing was saved (for example a Bill Number already used) at the top of the form.</description>
-        <name>Flag_Service_Error</name>
-        <label>Flag Service Error</label>
-        <locationX>440</locationX>
-        <locationY>998</locationY>
-        <assignmentItems>
-            <assignToReference>Show_Service_Error</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <booleanValue>true</booleanValue>
-            </value>
-        </assignmentItems>
-        <connector>
-            <targetReference>Convert_Form</targetReference>
-        </connector>
-    </assignments>
-    <assignments>
         <description>One Order Product for the product the loop is on: Product and Quantity from SKU Searcher. The service prices and saves it.</description>
         <name>Add_Order_Line</name>
         <label>Add Order Product</label>
@@ -207,7 +190,24 @@
         </connector>
     </assignments>
     <assignments>
-        <description>Starts the bill's Order Products afresh, so a corrected attempt after an error does not keep the lines of the failed one.</description>
+        <description>Shows why nothing was saved (for example a Bill Number already used) at the top of the form.</description>
+        <name>Flag_Service_Error</name>
+        <label>Flag Service Error</label>
+        <locationX>440</locationX>
+        <locationY>998</locationY>
+        <assignmentItems>
+            <assignToReference>Show_Service_Error</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <booleanValue>true</booleanValue>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Convert_Form</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
+        <description>Starts the bill&apos;s Order Products afresh, so a corrected attempt after an error does not keep the lines of the failed one.</description>
         <name>Reset_Order_Lines</name>
         <label>Reset Order Products</label>
         <locationX>176</locationX>
@@ -585,6 +585,13 @@
                 </rightValue>
             </conditions>
             <conditions>
+                <leftValueReference>Show_Gift_Voucher_Redemption</leftValueReference>
+                <operator>EqualTo</operator>
+                <rightValue>
+                    <booleanValue>true</booleanValue>
+                </rightValue>
+            </conditions>
+            <conditions>
                 <leftValueReference>Voucher_Used_Input</leftValueReference>
                 <operator>EqualTo</operator>
                 <rightValue>
@@ -608,6 +615,13 @@
             <conditionLogic>and</conditionLogic>
             <conditions>
                 <leftValueReference>Show_Loyalty_Redemption</leftValueReference>
+                <operator>EqualTo</operator>
+                <rightValue>
+                    <booleanValue>true</booleanValue>
+                </rightValue>
+            </conditions>
+            <conditions>
+                <leftValueReference>Show_Gift_Voucher_Redemption</leftValueReference>
                 <operator>EqualTo</operator>
                 <rightValue>
                     <booleanValue>true</booleanValue>
@@ -687,6 +701,12 @@
         <name>Lead_Email_Display</name>
         <dataType>String</dataType>
         <expression>BLANKVALUE({!Get_Lead.Email}, &quot;—&quot;)</expression>
+    </formulas>
+    <formulas>
+        <description>The Lead&apos;s Phone for the header: in full with the View Full Phone Numbers permission, else masked (******3210).</description>
+        <name>Lead_Phone_Display</name>
+        <dataType>String</dataType>
+        <expression>IF({!$Permission.View_Full_Phone_Numbers}, {!Get_Lead.Phone}, {!Get_Lead.Phone_Masked__c})</expression>
     </formulas>
     <formulas>
         <description>What the customer pays after the reported redemptions; Salesforce sets the same figure on the bill.</description>
@@ -824,6 +844,7 @@
         <queriedFields>Business_Type__c</queriedFields>
         <queriedFields>Phone</queriedFields>
         <queriedFields>MobilePhone</queriedFields>
+        <queriedFields>Phone_Masked__c</queriedFields>
         <queriedFields>Email</queriedFields>
         <queriedFields>IsConverted</queriedFields>
         <storeOutputAutomatically>true</storeOutputAutomatically>
@@ -1006,7 +1027,7 @@
                 <fieldType>Region</fieldType>
                 <fields>
                     <name>Lead_Summary</name>
-                    <fieldText>&lt;p&gt;&lt;span style=&quot;font-size: 11px; color: rgb(112, 110, 107);&quot;&gt;LEAD&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Get_Lead.Name}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot;color: rgb(68, 68, 68);&quot;&gt;{!Get_Lead.Phone}  ·  {!Lead_Email_Display}  ·  {!Get_Lead.Business_Type__c}&lt;/span&gt;&lt;/p&gt;</fieldText>
+                    <fieldText>&lt;p&gt;&lt;span style=&quot;font-size: 11px; color: rgb(112, 110, 107);&quot;&gt;LEAD&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Get_Lead.Name}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot;color: rgb(68, 68, 68);&quot;&gt;{!Lead_Phone_Display}  ·  {!Lead_Email_Display}  ·  {!Get_Lead.Business_Type__c}&lt;/span&gt;&lt;/p&gt;</fieldText>
                     <fieldType>DisplayText</fieldType>
                     <styleProperties>
                         <verticalAlignment>
@@ -1077,7 +1098,7 @@
             <inputParameters>
                 <name>columns</name>
                 <value>
-                    <stringValue>[{&quot;apiName&quot;:&quot;Name&quot;,&quot;guid&quot;:&quot;column-name&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:0,&quot;label&quot;:&quot;Account Name&quot;,&quot;type&quot;:&quot;text&quot;},{&quot;apiName&quot;:&quot;Phone&quot;,&quot;guid&quot;:&quot;column-phone&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:false,&quot;order&quot;:1,&quot;label&quot;:&quot;Phone&quot;,&quot;type&quot;:&quot;phone&quot;},{&quot;apiName&quot;:&quot;WhatsApp_Number__c&quot;,&quot;guid&quot;:&quot;column-whatsapp&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:false,&quot;order&quot;:2,&quot;label&quot;:&quot;WhatsApp Number&quot;,&quot;type&quot;:&quot;phone&quot;},{&quot;apiName&quot;:&quot;Email__c&quot;,&quot;guid&quot;:&quot;column-email&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:false,&quot;order&quot;:3,&quot;label&quot;:&quot;Email&quot;,&quot;type&quot;:&quot;email&quot;}]</stringValue>
+                    <stringValue>[{&quot;apiName&quot;:&quot;Name&quot;,&quot;guid&quot;:&quot;column-name&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:0,&quot;label&quot;:&quot;Account Name&quot;,&quot;type&quot;:&quot;text&quot;},{&quot;apiName&quot;:&quot;Phone_Masked__c&quot;,&quot;guid&quot;:&quot;column-phone&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:true,&quot;customHeaderLabel&quot;:&quot;Phone&quot;,&quot;wrapText&quot;:false,&quot;order&quot;:1,&quot;label&quot;:&quot;Phone&quot;,&quot;type&quot;:&quot;text&quot;},{&quot;apiName&quot;:&quot;WhatsApp_Masked__c&quot;,&quot;guid&quot;:&quot;column-whatsapp&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:true,&quot;customHeaderLabel&quot;:&quot;WhatsApp Number&quot;,&quot;wrapText&quot;:false,&quot;order&quot;:2,&quot;label&quot;:&quot;WhatsApp Number&quot;,&quot;type&quot;:&quot;text&quot;},{&quot;apiName&quot;:&quot;Email__c&quot;,&quot;guid&quot;:&quot;column-email&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:false,&quot;order&quot;:3,&quot;label&quot;:&quot;Email&quot;,&quot;type&quot;:&quot;email&quot;}]</stringValue>
                 </value>
             </inputParameters>
             <inputsOnNextNavToAssocScrn>UseStoredValues</inputsOnNextNavToAssocScrn>
@@ -1420,6 +1441,39 @@
                             <stringValue>12</stringValue>
                         </width>
                     </styleProperties>
+                    <visibilityRule>
+                        <conditionLogic>and</conditionLogic>
+                        <conditions>
+                            <leftValueReference>Show_Gift_Voucher_Redemption</leftValueReference>
+                            <operator>EqualTo</operator>
+                            <rightValue>
+                                <booleanValue>true</booleanValue>
+                            </rightValue>
+                        </conditions>
+                    </visibilityRule>
+                </fields>
+                <fields>
+                    <name>Redemption_Intro_Points</name>
+                    <fieldText>&lt;p&gt;&lt;span style=&quot;color: rgb(112, 110, 107);&quot;&gt;Record the points redeemed at the POS. Salesforce deducts them from the customer&amp;apos;s balance; nothing is decided here.&lt;/span&gt;&lt;/p&gt;</fieldText>
+                    <fieldType>DisplayText</fieldType>
+                    <styleProperties>
+                        <verticalAlignment>
+                            <stringValue>top</stringValue>
+                        </verticalAlignment>
+                        <width>
+                            <stringValue>12</stringValue>
+                        </width>
+                    </styleProperties>
+                    <visibilityRule>
+                        <conditionLogic>and</conditionLogic>
+                        <conditions>
+                            <leftValueReference>Show_Gift_Voucher_Redemption</leftValueReference>
+                            <operator>EqualTo</operator>
+                            <rightValue>
+                                <booleanValue>false</booleanValue>
+                            </rightValue>
+                        </conditions>
+                    </visibilityRule>
                 </fields>
                 <fields>
                     <name>Points_Redeemed_Input</name>
@@ -1464,6 +1518,16 @@
                             <stringValue>12</stringValue>
                         </width>
                     </styleProperties>
+                    <visibilityRule>
+                        <conditionLogic>and</conditionLogic>
+                        <conditions>
+                            <leftValueReference>Show_Gift_Voucher_Redemption</leftValueReference>
+                            <operator>EqualTo</operator>
+                            <rightValue>
+                                <booleanValue>true</booleanValue>
+                            </rightValue>
+                        </conditions>
+                    </visibilityRule>
                 </fields>
                 <fields>
                     <name>Net_Amount_Text</name>
@@ -1830,15 +1894,6 @@
         <isOutput>false</isOutput>
     </variables>
     <variables>
-        <description>Always empty. Assigning it to Line_Items starts them afresh.</description>
-        <name>No_Line_Items</name>
-        <dataType>SObject</dataType>
-        <isCollection>true</isCollection>
-        <isInput>false</isInput>
-        <isOutput>false</isOutput>
-        <objectType>OrderItem</objectType>
-    </variables>
-    <variables>
         <description>The Order Product being built: one product of the bill.</description>
         <name>Line_Item</name>
         <dataType>SObject</dataType>
@@ -1866,6 +1921,24 @@
         <objectType>Asset</objectType>
     </variables>
     <variables>
+        <description>Always empty. Assigning it to Line_Items starts them afresh.</description>
+        <name>No_Line_Items</name>
+        <dataType>SObject</dataType>
+        <isCollection>true</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+        <objectType>OrderItem</objectType>
+    </variables>
+    <variables>
+        <description>The bill being entered, as an Order. The service fills in the Account, prices and saves it.</description>
+        <name>Order_Record</name>
+        <dataType>SObject</dataType>
+        <isCollection>false</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+        <objectType>Order</objectType>
+    </variables>
+    <variables>
         <description>The Lead the Convert button was clicked on. Filled in by the quick action.</description>
         <name>recordId</name>
         <dataType>String</dataType>
@@ -1874,14 +1947,25 @@
         <isOutput>false</isOutput>
     </variables>
     <variables>
-        <description>Switch for the Loyalty Redemption section: false while the loyalty module is not live. Set the default to true to show it again.</description>
-        <name>Show_Loyalty_Redemption</name>
+        <description>Switch for the gift voucher part of Loyalty Redemption: false until gift vouchers go live. Set the default to true to show it.</description>
+        <name>Show_Gift_Voucher_Redemption</name>
         <dataType>Boolean</dataType>
         <isCollection>false</isCollection>
         <isInput>false</isInput>
         <isOutput>false</isOutput>
         <value>
             <booleanValue>false</booleanValue>
+        </value>
+    </variables>
+    <variables>
+        <description>Switch for the Loyalty Redemption section (Points Redeemed and Net Amount). The gift voucher part has its own switch, Show_Gift_Voucher_Redemption.</description>
+        <name>Show_Loyalty_Redemption</name>
+        <dataType>Boolean</dataType>
+        <isCollection>false</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+        <value>
+            <booleanValue>true</booleanValue>
         </value>
     </variables>
     <variables>
@@ -1894,14 +1978,5 @@
         <value>
             <booleanValue>false</booleanValue>
         </value>
-    </variables>
-    <variables>
-        <description>The bill being entered, as an Order. The service fills in the Account, prices and saves it.</description>
-        <name>Order_Record</name>
-        <dataType>SObject</dataType>
-        <isCollection>false</isCollection>
-        <isInput>false</isInput>
-        <isOutput>false</isOutput>
-        <objectType>Order</objectType>
     </variables>
 </Flow>

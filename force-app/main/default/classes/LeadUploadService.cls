@@ -592,6 +592,7 @@ public with sharing class LeadUploadService {
             Other_Information__c = otherInformation,
             Agent_Name__c = agentName,
             Walk_In_Flag__c = yesNo(value(row, columnIndex, COL_WALK_IN), 'Walk-In'),
+            Enable_Bulk_Upload__c = true,
             Store_Association__c = lookups.storeId(value(row, columnIndex, COL_STORE_CODE)),
             Campaign_Attribution__c = lookups.campaignId(value(row, columnIndex, COL_CAMPAIGN)),
             Company = company,

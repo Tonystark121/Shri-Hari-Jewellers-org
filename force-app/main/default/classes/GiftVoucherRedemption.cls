@@ -24,8 +24,11 @@
  * The voucher's own offer, face value and bill range are not re-checked:
  * POS applied the offer, and its figures are kept on the bill.
  *
- * Net Amount = Amount - Voucher Discount - Points Redeemed; points are earned
- * on it.
+ * Net Amount = Amount - Voucher Discount - Points Redeemed: what the
+ * customer really paid. Points are earned on it, and Last 12 Month Spend and
+ * CLV are totals of it. Once a bill is processed it follows every later
+ * change of the Amount, and the redemption itself is locked
+ * (beforeSaveOfProcessed).
  *
  * Vouchers are read and updated in system mode: the user or integration
  * saving the order does not need access to the voucher records.
@@ -34,6 +37,11 @@ public with sharing class GiftVoucherRedemption {
 
     @TestVisible
     private static final String REJECTED = 'The bill was not saved: ';
+
+    @TestVisible
+    private static final String REDEMPTION_LOCKED =
+        'Points Redeemed and the gift voucher cannot be changed once the Order is paid. '
+        + 'Cancel the Order to give them back, then enter it again.';
 
     private static final String STATUS_ACTIVE = 'Active';
     private static final String STATUS_REDEEMED = 'Redeemed';
@@ -69,8 +77,7 @@ public with sharing class GiftVoucherRedemption {
                 continue;
             }
 
-            Decimal amount = bill.Bill_Amount__c == null ? 0 : bill.Bill_Amount__c;
-            bill.Net_Amount__c = amount - bill.Voucher_Discount__c - bill.Points_Redeemed__c;
+            bill.Net_Amount__c = netAmountOf(bill);
 
             if (String.isNotBlank(bill.Voucher_Code__c)) {
                 bill.Voucher_Code__c = bill.Voucher_Code__c.trim();
@@ -111,6 +118,64 @@ public with sharing class GiftVoucherRedemption {
             usedInThisSave.add(voucher.Id);
             bill.Gift_Voucher__c = voucher.Id;
         }
+    }
+
+    // =====================================================================
+    // Before every later save of an Order already processed as paid
+    // =====================================================================
+
+    /**
+     * @description
+     * Called by OrderTriggerHandler for every update of an Order whose
+     * loyalty was already processed, whoever makes it - the Shopify sync, a
+     * user, POS, a data load:
+     *   - the redemption is locked: the points have left the balance and the
+     *     voucher is Redeemed, so changing the figures on the bill would
+     *     only make the two disagree;
+     *   - the bill cannot fall below what was redeemed on it;
+     *   - Net Amount is calculated again, so it always agrees with the bill,
+     *     also when it was typed in by hand.
+     */
+    public static void beforeSaveOfProcessed(List<Order> bills, Map<Id, Order> oldBills) {
+        for (Order bill : bills) {
+            Order old = oldBills.get(bill.Id);
+
+            if (redemptionChanged(bill, old)) {
+                bill.addError(REDEMPTION_LOCKED);
+                continue;
+            }
+
+            Decimal redeemed = zeroIfNull(bill.Voucher_Discount__c) + zeroIfNull(bill.Points_Redeemed__c);
+            if (bill.Bill_Amount__c != old.Bill_Amount__c && redeemed > 0 && zeroIfNull(bill.Bill_Amount__c) < redeemed) {
+                bill.addError(
+                    REJECTED + 'the bill Amount (' + rupees(zeroIfNull(bill.Bill_Amount__c))
+                    + ') is less than the voucher discount and points already redeemed on it (' + rupees(redeemed) + ').'
+                );
+                continue;
+            }
+
+            bill.Net_Amount__c = netAmountOf(bill);
+        }
+    }
+
+    private static Boolean redemptionChanged(Order bill, Order old) {
+        return zeroIfNull(bill.Points_Redeemed__c) != zeroIfNull(old.Points_Redeemed__c)
+            || zeroIfNull(bill.Voucher_Discount__c) != zeroIfNull(old.Voucher_Discount__c)
+            || bill.Voucher_Code__c != old.Voucher_Code__c
+            || bill.Gift_Voucher__c != old.Gift_Voucher__c
+            || bill.Voucher_Offer_Type__c != old.Voucher_Offer_Type__c
+            || bill.Voucher_Face_Value__c != old.Voucher_Face_Value__c
+            || bill.Voucher_Discount_Percentage__c != old.Voucher_Discount_Percentage__c
+            || bill.Voucher_Redemption_Channel__c != old.Voucher_Redemption_Channel__c;
+    }
+
+    /** What the customer really paid: the bill less the voucher discount and the points (Rs. 1 each). */
+    private static Decimal netAmountOf(Order bill) {
+        return zeroIfNull(bill.Bill_Amount__c) - zeroIfNull(bill.Voucher_Discount__c) - zeroIfNull(bill.Points_Redeemed__c);
+    }
+
+    private static Decimal zeroIfNull(Decimal value) {
+        return value == null ? 0 : value;
     }
 
     // =====================================================================

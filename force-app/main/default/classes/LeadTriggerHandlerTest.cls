@@ -768,6 +768,13 @@ private class LeadTriggerHandlerTest {
         Set<Id> found = new Map<Id, Account>(result.matchingAccounts).keySet();
         Assert.isTrue(found.contains(byPhone.Id), 'The Account with the phone in another format');
         Assert.isTrue(found.contains(byContact.Id), 'The Account of the Contact with the email');
+        for (Account shown : result.matchingAccounts) {
+            Assert.isFalse(shown.getPopulatedFieldsAsMap().containsKey('Phone'), 'The full Phone is not sent to the screen.');
+            Assert.isFalse(shown.getPopulatedFieldsAsMap().containsKey('WhatsApp_Number__c'), 'Nor the full WhatsApp Number.');
+            if (shown.Id == byPhone.Id) {
+                Assert.areEqual('******2388', shown.Phone_Masked__c);
+            }
+        }
     }
 
     @IsTest

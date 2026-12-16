@@ -868,9 +868,11 @@ public class LeadTriggerHandler {
             return accountsByKey;
         }
 
+        // Only the masked numbers are returned: these Accounts are shown to the user in the
+        // Convert Lead customer table, which users who may not see full numbers also open.
         Set<Id> accountIds = keysByAccountId.keySet();
         for (Account accountRecord : [
-            SELECT Id, Name, Phone, WhatsApp_Number__c, Email__c, Customer_Tier__c, Last_12M_Spend__c, CASA_ID__c
+            SELECT Id, Name, Phone_Masked__c, WhatsApp_Masked__c, Email__c, Customer_Tier__c, Last_12M_Spend__c, CASA_ID__c
             FROM Account
             WHERE Id IN :accountIds
             WITH SYSTEM_MODE

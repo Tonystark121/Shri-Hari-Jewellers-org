@@ -102,6 +102,7 @@ private class ShopifyOrderSyncBatchTest {
             Line_Items__c = lines == null ? null : JSON.serialize(lines),
             Discount_Applications__c = JSON.serialize(new List<Object>{
                 new Map<String, Object>{ 'type' => 'discount_code', 'title' => 'DIWALI10', 'value' => 10 },
+                new Map<String, Object>{ 'type' => 'manual', 'title' => 'WELCOME500', 'value' => 50000 },
                 new Map<String, Object>{ 'type' => 'automatic', 'title' => 'Festive' }
             }),
             Transactions__c = JSON.serialize(new List<Object>{
@@ -203,7 +204,7 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(128375.00, saved.Line_Items_Subtotal_Price__c, 'The products, before the order discount');
         Assert.areEqual(125.50, saved.Total_Duties__c, '12550 paise');
         Assert.areEqual(12500.00, saved.Total_Discounts__c);
-        Assert.areEqual('DIWALI10', saved.Discount_Codes__c, 'Only the discount codes, not automatic discounts');
+        Assert.areEqual('DIWALI10, WELCOME500', saved.Discount_Codes__c, 'The codes, also those sent as manual; not automatic discounts');
         Assert.areEqual('Razorpay', saved.Payment_Gateway__c);
         Assert.areEqual('Kolkata', saved.BillingCity);
         Assert.areEqual('700029', saved.BillingPostalCode);
@@ -524,7 +525,11 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(60000.00, saved.Bill_Amount__c, 'Amounts brought up to date');
         Assert.areEqual(60000.00, itemsOf(saved.Id)[0].UnitPrice, 'The line too');
         Assert.areEqual('Activated', saved.Status, 'Still a completed sale');
-        Assert.areEqual(1000, balance(), 'The points are never recalculated (S11)');
+        Assert.areEqual(60000.00, saved.Net_Amount__c, 'Net Amount follows the bill');
+        Account figures = [SELECT Last_12M_Spend__c, CLV__c FROM Account WHERE Id = :customer.Id WITH SYSTEM_MODE];
+        Assert.areEqual(60000.00, figures.CLV__c, 'CLV follows');
+        Assert.areEqual(60000.00, figures.Last_12M_Spend__c, 'Spend follows');
+        Assert.areEqual(1000, balance(), 'Points already released are never recalculated (S11)');
         Assert.areEqual(1, [SELECT COUNT() FROM Loyalty_Transaction__c WHERE Transaction_Type__c = 'Earn' WITH SYSTEM_MODE], 'One earning');
     }
 

@@ -948,7 +948,11 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             }
         }
 
-        /** The discount code names on the order, comma separated (O-22). */
+        /**
+         * The discount code names on the order, comma separated (O-22). The
+         * website's checkout sends its codes (WELCOME500) as "manual"; an
+         * "automatic" discount has no code, only a description.
+         */
         private String discountCodes() {
             Object parsed = parse(row.Discount_Applications__c);
             if (!(parsed instanceof List<Object>)) {
@@ -962,7 +966,8 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
                 }
                 Map<String, Object> application = (Map<String, Object>) entry;
                 String title = text(application.get('title'));
-                if (text(application.get('type')) == 'discount_code' && title != null && !seen.contains(title)) {
+                String type = text(application.get('type'));
+                if ((type == 'discount_code' || type == 'manual') && title != null && !seen.contains(title)) {
                     seen.add(title);
                     codes.add(title);
                 }

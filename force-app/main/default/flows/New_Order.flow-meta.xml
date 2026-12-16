@@ -3,6 +3,176 @@
     <apiVersion>62.0</apiVersion>
     <areMetricsLoggedToDataCloud>false</areMetricsLoggedToDataCloud>
     <assignments>
+        <description>The customer Account's billing and shipping address go on the Order.</description>
+        <name>Set_Addresses</name>
+        <label>Set Addresses</label>
+        <locationX>176</locationX>
+        <locationY>420</locationY>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingStreet</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingStreet</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingCity</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingCity</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingState</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingState</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingPostalCode</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingPostalCode</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingCountry</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingCountry</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingStreet</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingStreet</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingCity</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingCity</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingState</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingState</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingPostalCode</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingPostalCode</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingCountry</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingCountry</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Is_Billing_Missing</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
+        <description>The Account has a shipping address only: it is the billing address too.</description>
+        <name>Set_Billing_From_Shipping</name>
+        <label>Set Billing From Shipping</label>
+        <locationX>0</locationX>
+        <locationY>460</locationY>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingStreet</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingStreet</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingCity</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingCity</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingState</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingState</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingPostalCode</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingPostalCode</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.BillingCountry</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.ShippingCountry</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Is_Shipping_Missing</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
+        <description>The Account has a billing address only: it is the shipping address too.</description>
+        <name>Set_Shipping_From_Billing</name>
+        <label>Set Shipping From Billing</label>
+        <locationX>0</locationX>
+        <locationY>500</locationY>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingStreet</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingStreet</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingCity</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingCity</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingState</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingState</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingPostalCode</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingPostalCode</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.ShippingCountry</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Customer_Address.BillingCountry</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Has_Order_Record_Type</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
         <description>One Order Product on the Order and one Asset on the customer for the product: Product and Quantity from SKU Searcher, price from the Standard Price Book.</description>
         <name>Add_Order_Line_And_Asset</name>
         <label>Add Order Product and Asset</label>
@@ -155,6 +325,23 @@
         </connector>
     </assignments>
     <assignments>
+        <description>Why the Order could not be completed; it is then rolled back, so nothing is half saved.</description>
+        <name>Set_Completion_Error</name>
+        <label>Set Completion Error</label>
+        <locationX>968</locationX>
+        <locationY>1430</locationY>
+        <assignmentItems>
+            <assignToReference>Error_Text</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>$Flow.FaultMessage</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Roll_Back_Order</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
         <name>Set_Fixed_Voucher</name>
         <label>Set Fixed Price Voucher</label>
         <locationX>0</locationX>
@@ -213,6 +400,23 @@
         </connector>
     </assignments>
     <assignments>
+        <description>A product with no price in the Standard Price Book cannot be put on the Order; everything is rolled back.</description>
+        <name>Set_No_Price_Error</name>
+        <label>Set No Price Error</label>
+        <locationX>968</locationX>
+        <locationY>1322</locationY>
+        <assignmentItems>
+            <assignToReference>Error_Text</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>No_Price_Message</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Roll_Back_Order</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
         <name>Set_No_Voucher</name>
         <label>Set No Voucher</label>
         <locationX>440</locationX>
@@ -268,98 +472,6 @@
         </assignmentItems>
         <connector>
             <targetReference>Create_Order</targetReference>
-        </connector>
-    </assignments>
-    <assignments>
-        <name>Set_Percentage_Voucher</name>
-        <label>Set Percentage Voucher</label>
-        <locationX>176</locationX>
-        <locationY>998</locationY>
-        <assignmentItems>
-            <assignToReference>Order_Record.Points_Redeemed__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Points_To_Record</elementReference>
-            </value>
-        </assignmentItems>
-        <assignmentItems>
-            <assignToReference>Order_Record.Voucher_Code__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Voucher_Code_Input</elementReference>
-            </value>
-        </assignmentItems>
-        <assignmentItems>
-            <assignToReference>Order_Record.Voucher_Offer_Type__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Voucher_Offer_Type_Input</elementReference>
-            </value>
-        </assignmentItems>
-        <assignmentItems>
-            <assignToReference>Order_Record.Voucher_Discount__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Voucher_Discount_Input</elementReference>
-            </value>
-        </assignmentItems>
-        <assignmentItems>
-            <assignToReference>Order_Record.Voucher_Redemption_Channel__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Voucher_Channel_Input</elementReference>
-            </value>
-        </assignmentItems>
-        <assignmentItems>
-            <assignToReference>Order_Record.Voucher_Face_Value__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Blank_Number</elementReference>
-            </value>
-        </assignmentItems>
-        <assignmentItems>
-            <assignToReference>Order_Record.Voucher_Discount_Percentage__c</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>Voucher_Percentage_Input</elementReference>
-            </value>
-        </assignmentItems>
-        <connector>
-            <targetReference>Create_Order</targetReference>
-        </connector>
-    </assignments>
-    <assignments>
-        <description>Why the Order could not be completed; it is then rolled back, so nothing is half saved.</description>
-        <name>Set_Completion_Error</name>
-        <label>Set Completion Error</label>
-        <locationX>968</locationX>
-        <locationY>1430</locationY>
-        <assignmentItems>
-            <assignToReference>Error_Text</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>$Flow.FaultMessage</elementReference>
-            </value>
-        </assignmentItems>
-        <connector>
-            <targetReference>Roll_Back_Order</targetReference>
-        </connector>
-    </assignments>
-    <assignments>
-        <description>A product with no price in the Standard Price Book cannot be put on the Order; everything is rolled back.</description>
-        <name>Set_No_Price_Error</name>
-        <label>Set No Price Error</label>
-        <locationX>968</locationX>
-        <locationY>1322</locationY>
-        <assignmentItems>
-            <assignToReference>Error_Text</assignToReference>
-            <operator>Assign</operator>
-            <value>
-                <elementReference>No_Price_Message</elementReference>
-            </value>
-        </assignmentItems>
-        <connector>
-            <targetReference>Roll_Back_Order</targetReference>
         </connector>
     </assignments>
     <assignments>
@@ -432,11 +544,69 @@
             </value>
         </assignmentItems>
         <connector>
-            <targetReference>Has_Order_Record_Type</targetReference>
+            <targetReference>Get_Customer_Address</targetReference>
         </connector>
     </assignments>
     <assignments>
-        <description>The "Order" record type, when the org has it (found at the start of the flow).</description>
+        <name>Set_Percentage_Voucher</name>
+        <label>Set Percentage Voucher</label>
+        <locationX>176</locationX>
+        <locationY>998</locationY>
+        <assignmentItems>
+            <assignToReference>Order_Record.Points_Redeemed__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Points_To_Record</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.Voucher_Code__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Voucher_Code_Input</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.Voucher_Offer_Type__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Voucher_Offer_Type_Input</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.Voucher_Discount__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Voucher_Discount_Input</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.Voucher_Redemption_Channel__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Voucher_Channel_Input</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.Voucher_Face_Value__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Blank_Number</elementReference>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>Order_Record.Voucher_Discount_Percentage__c</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>Voucher_Percentage_Input</elementReference>
+            </value>
+        </assignmentItems>
+        <connector>
+            <targetReference>Create_Order</targetReference>
+        </connector>
+    </assignments>
+    <assignments>
+        <description>The &quot;Order&quot; record type, when the org has it (found at the start of the flow).</description>
         <name>Set_Record_Type</name>
         <label>Set Record Type</label>
         <locationX>44</locationX>
@@ -469,6 +639,56 @@
             <targetReference>Error_Screen</targetReference>
         </connector>
     </assignments>
+    <decisions>
+        <name>Is_Billing_Missing</name>
+        <label>Is Billing Missing</label>
+        <locationX>176</locationX>
+        <locationY>440</locationY>
+        <defaultConnector>
+            <targetReference>Is_Shipping_Missing</targetReference>
+        </defaultConnector>
+        <defaultConnectorLabel>No</defaultConnectorLabel>
+        <rules>
+            <name>Billing_Missing</name>
+            <conditionLogic>and</conditionLogic>
+            <conditions>
+                <leftValueReference>Billing_Is_Missing</leftValueReference>
+                <operator>EqualTo</operator>
+                <rightValue>
+                    <booleanValue>true</booleanValue>
+                </rightValue>
+            </conditions>
+            <connector>
+                <targetReference>Set_Billing_From_Shipping</targetReference>
+            </connector>
+            <label>Yes</label>
+        </rules>
+    </decisions>
+    <decisions>
+        <name>Is_Shipping_Missing</name>
+        <label>Is Shipping Missing</label>
+        <locationX>176</locationX>
+        <locationY>480</locationY>
+        <defaultConnector>
+            <targetReference>Has_Order_Record_Type</targetReference>
+        </defaultConnector>
+        <defaultConnectorLabel>No</defaultConnectorLabel>
+        <rules>
+            <name>Shipping_Missing</name>
+            <conditionLogic>and</conditionLogic>
+            <conditions>
+                <leftValueReference>Shipping_Is_Missing</leftValueReference>
+                <operator>EqualTo</operator>
+                <rightValue>
+                    <booleanValue>true</booleanValue>
+                </rightValue>
+            </conditions>
+            <connector>
+                <targetReference>Set_Shipping_From_Billing</targetReference>
+            </connector>
+            <label>Yes</label>
+        </rules>
+    </decisions>
     <decisions>
         <description>The customer and at least one product are required on an Order; Bill Number, Bill Amount and Purchase Date are checked on the screen.</description>
         <name>Are_Order_Details_Complete</name>
@@ -511,33 +731,7 @@
         </rules>
     </decisions>
     <decisions>
-        <description>A line needs the product's Standard Price Book entry; a product without one fails the whole Order.</description>
-        <name>Has_Price</name>
-        <label>Has a Standard Price?</label>
-        <locationX>704</locationX>
-        <locationY>1214</locationY>
-        <defaultConnector>
-            <targetReference>Add_Order_Line_And_Asset</targetReference>
-        </defaultConnector>
-        <defaultConnectorLabel>Priced</defaultConnectorLabel>
-        <rules>
-            <name>No_Price</name>
-            <conditionLogic>and</conditionLogic>
-            <conditions>
-                <leftValueReference>Price_Entry.Id</leftValueReference>
-                <operator>IsNull</operator>
-                <rightValue>
-                    <booleanValue>true</booleanValue>
-                </rightValue>
-            </conditions>
-            <connector>
-                <targetReference>Set_No_Price_Error</targetReference>
-            </connector>
-            <label>No Price</label>
-        </rules>
-    </decisions>
-    <decisions>
-        <description>The "Order" record type is optional: without it the Order keeps the default record type.</description>
+        <description>The &quot;Order&quot; record type is optional: without it the Order keeps the default record type.</description>
         <name>Has_Order_Record_Type</name>
         <label>Has the Order Record Type?</label>
         <locationX>176</locationX>
@@ -560,6 +754,32 @@
                 <targetReference>Set_Record_Type</targetReference>
             </connector>
             <label>Record Type Found</label>
+        </rules>
+    </decisions>
+    <decisions>
+        <description>A line needs the product&apos;s Standard Price Book entry; a product without one fails the whole Order.</description>
+        <name>Has_Price</name>
+        <label>Has a Standard Price?</label>
+        <locationX>704</locationX>
+        <locationY>1214</locationY>
+        <defaultConnector>
+            <targetReference>Add_Order_Line_And_Asset</targetReference>
+        </defaultConnector>
+        <defaultConnectorLabel>Priced</defaultConnectorLabel>
+        <rules>
+            <name>No_Price</name>
+            <conditionLogic>and</conditionLogic>
+            <conditions>
+                <leftValueReference>Price_Entry.Id</leftValueReference>
+                <operator>IsNull</operator>
+                <rightValue>
+                    <booleanValue>true</booleanValue>
+                </rightValue>
+            </conditions>
+            <connector>
+                <targetReference>Set_No_Price_Error</targetReference>
+            </connector>
+            <label>No Price</label>
         </rules>
     </decisions>
     <decisions>
@@ -649,6 +869,18 @@
         <picklistObject>Order</picklistObject>
     </dynamicChoiceSets>
     <environments>Default</environments>
+    <formulas>
+        <description>True when the Account has no usable billing address.</description>
+        <name>Billing_Is_Missing</name>
+        <dataType>Boolean</dataType>
+        <expression>OR(AND(ISBLANK({!Customer_Address.BillingStreet}), NOT(ISBLANK({!Customer_Address.ShippingStreet}))), AND(ISBLANK({!Customer_Address.BillingStreet}), ISBLANK({!Customer_Address.BillingCity}), ISBLANK({!Customer_Address.BillingState}), ISBLANK({!Customer_Address.BillingPostalCode}), ISBLANK({!Customer_Address.BillingCountry})))</expression>
+    </formulas>
+    <formulas>
+        <description>True when the Account has no usable shipping address.</description>
+        <name>Shipping_Is_Missing</name>
+        <dataType>Boolean</dataType>
+        <expression>OR(AND(ISBLANK({!Customer_Address.ShippingStreet}), NOT(ISBLANK({!Customer_Address.BillingStreet}))), AND(ISBLANK({!Customer_Address.ShippingStreet}), ISBLANK({!Customer_Address.ShippingCity}), ISBLANK({!Customer_Address.ShippingState}), ISBLANK({!Customer_Address.ShippingPostalCode}), ISBLANK({!Customer_Address.ShippingCountry})))</expression>
+    </formulas>
     <formulas>
         <description>What the customer pays after the reported redemptions; Salesforce sets the same figure on the Order.</description>
         <name>Net_Amount_Preview</name>
@@ -755,7 +987,42 @@
         <inputReference>Line_Items</inputReference>
     </recordCreates>
     <recordLookups>
-        <description>The "Order" record type, when the org has one (it comes from a managed package, so it is looked up, never assumed).</description>
+        <description>The customer's addresses, for the Order. Same rules as LeadConversionTransactionService.fillAddresses.</description>
+        <name>Get_Customer_Address</name>
+        <label>Get Customer Address</label>
+        <locationX>176</locationX>
+        <locationY>400</locationY>
+        <assignNullValuesIfNoRecordsFound>true</assignNullValuesIfNoRecordsFound>
+        <connector>
+            <targetReference>Set_Addresses</targetReference>
+        </connector>
+        <faultConnector>
+            <targetReference>Set_Save_Error</targetReference>
+        </faultConnector>
+        <filterLogic>and</filterLogic>
+        <filters>
+            <field>Id</field>
+            <operator>EqualTo</operator>
+            <value>
+                <elementReference>Order_Record.AccountId</elementReference>
+            </value>
+        </filters>
+        <object>Account</object>
+        <outputReference>Customer_Address</outputReference>
+        <queriedFields>Id</queriedFields>
+        <queriedFields>BillingStreet</queriedFields>
+        <queriedFields>BillingCity</queriedFields>
+        <queriedFields>BillingState</queriedFields>
+        <queriedFields>BillingPostalCode</queriedFields>
+        <queriedFields>BillingCountry</queriedFields>
+        <queriedFields>ShippingStreet</queriedFields>
+        <queriedFields>ShippingCity</queriedFields>
+        <queriedFields>ShippingState</queriedFields>
+        <queriedFields>ShippingPostalCode</queriedFields>
+        <queriedFields>ShippingCountry</queriedFields>
+    </recordLookups>
+    <recordLookups>
+        <description>The &quot;Order&quot; record type, when the org has one (it comes from a managed package, so it is looked up, never assumed).</description>
         <name>Get_Order_Record_Type</name>
         <label>Get Order Record Type</label>
         <locationX>176</locationX>
@@ -921,6 +1188,30 @@
         <object>Order</object>
     </recordUpdates>
     <runInMode>DefaultMode</runInMode>
+    <screens>
+        <name>Error_Screen</name>
+        <label>Error</label>
+        <locationX>968</locationX>
+        <locationY>1754</locationY>
+        <allowBack>true</allowBack>
+        <allowFinish>true</allowFinish>
+        <allowPause>false</allowPause>
+        <fields>
+            <name>Error_Message</name>
+            <fieldText>&lt;p&gt;&lt;strong style=&quot;font-size: 18px; color: rgb(186, 5, 23);&quot;&gt;The order could not be saved&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;Nothing was saved. Click &lt;strong&gt;Previous&lt;/strong&gt; to correct the details and save again, or share the message below with your administrator.&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot;color: rgb(68, 68, 68);&quot;&gt;{!Error_Text}&lt;/span&gt;&lt;/p&gt;</fieldText>
+            <fieldType>DisplayText</fieldType>
+            <styleProperties>
+                <verticalAlignment>
+                    <stringValue>top</stringValue>
+                </verticalAlignment>
+                <width>
+                    <stringValue>12</stringValue>
+                </width>
+            </styleProperties>
+        </fields>
+        <showFooter>true</showFooter>
+        <showHeader>true</showHeader>
+    </screens>
     <screens>
         <description>One screen laid out like the New Purchase screen: the customer, then the Bill, Product Purchase Details and Loyalty Redemption sections.</description>
         <name>Order_Details</name>
@@ -1514,30 +1805,6 @@
         <showHeader>true</showHeader>
     </screens>
     <screens>
-        <name>Error_Screen</name>
-        <label>Error</label>
-        <locationX>968</locationX>
-        <locationY>1754</locationY>
-        <allowBack>true</allowBack>
-        <allowFinish>true</allowFinish>
-        <allowPause>false</allowPause>
-        <fields>
-            <name>Error_Message</name>
-            <fieldText>&lt;p&gt;&lt;strong style=&quot;font-size: 18px; color: rgb(186, 5, 23);&quot;&gt;The order could not be saved&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;Nothing was saved. Click &lt;strong&gt;Previous&lt;/strong&gt; to correct the details and save again, or share the message below with your administrator.&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot;color: rgb(68, 68, 68);&quot;&gt;{!Error_Text}&lt;/span&gt;&lt;/p&gt;</fieldText>
-            <fieldType>DisplayText</fieldType>
-            <styleProperties>
-                <verticalAlignment>
-                    <stringValue>top</stringValue>
-                </verticalAlignment>
-                <width>
-                    <stringValue>12</stringValue>
-                </width>
-            </styleProperties>
-        </fields>
-        <showFooter>true</showFooter>
-        <showHeader>true</showHeader>
-    </screens>
-    <screens>
         <name>Success_Screen</name>
         <label>Order Saved</label>
         <locationX>176</locationX>
@@ -1569,6 +1836,15 @@
         </connector>
     </start>
     <status>Active</status>
+    <variables>
+        <description>The customer Account's billing and shipping address.</description>
+        <name>Customer_Address</name>
+        <dataType>SObject</dataType>
+        <isCollection>false</isCollection>
+        <isInput>false</isInput>
+        <isOutput>false</isOutput>
+        <objectType>Account</objectType>
+    </variables>
     <variables>
         <description>The Assets to create.</description>
         <name>Assets</name>
@@ -1667,7 +1943,7 @@
         <objectType>Order</objectType>
     </variables>
     <variables>
-        <description>The "Order" record type, when the org has one.</description>
+        <description>The &quot;Order&quot; record type, when the org has one.</description>
         <name>Order_Record_Type</name>
         <dataType>SObject</dataType>
         <isCollection>false</isCollection>

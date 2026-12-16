@@ -1255,4 +1255,123 @@ private class LeadConversionTransactionServiceTest {
         Assert.areEqual(0, [SELECT COUNT() FROM Order], 'Nothing half saved');
         Assert.areEqual(0, [SELECT COUNT() FROM Account WHERE Name LIKE '%Kulkarni%'], 'No Account left behind');
     }
+
+    // =====================================================================
+    // Billing and shipping address of the bill
+    // =====================================================================
+
+    private static Order addressOf(Id orderId) {
+        return [
+            SELECT BillingStreet, BillingCity, BillingState, BillingPostalCode, BillingCountry,
+                   ShippingStreet, ShippingCity, ShippingState, ShippingPostalCode, ShippingCountry
+            FROM Order WHERE Id = :orderId WITH SYSTEM_MODE
+        ];
+    }
+
+    /** A new customer's bill carries the Lead's address, as billing and as shipping address. */
+    @IsTest
+    static void theBillGetsTheLeadsAddress() {
+        Lead walkIn = enquiry('Ankita', 'Ghosh');
+        walkIn.Street = '15 Santosh Nagar';
+        walkIn.City = 'Pune';
+        walkIn.State = 'Maharashtra';
+        walkIn.PostalCode = '411033';
+        walkIn.Country = 'India';
+        insert walkIn;
+
+        Test.startTest();
+        LeadConversionTransactionService.ConvertResult result = convertOne(walkIn.Id, null, bill('CTS-ADR-1', 5000));
+        Test.stopTest();
+
+        Assert.isTrue(result.isSuccess, 'Conversion should succeed: ' + result.errorMessage);
+        Order saved = addressOf(result.orderId);
+        for (String prefix : new List<String>{ 'Billing', 'Shipping' }) {
+            Assert.areEqual('15 Santosh Nagar', saved.get(prefix + 'Street'), prefix + ' street');
+            Assert.areEqual('Pune', saved.get(prefix + 'City'), prefix + ' city');
+            Assert.areEqual('Maharashtra', saved.get(prefix + 'State'), prefix + ' state');
+            Assert.areEqual('411033', saved.get(prefix + 'PostalCode'), prefix + ' postal code');
+            Assert.areEqual('India', saved.get(prefix + 'Country'), prefix + ' country');
+        }
+    }
+
+    /**
+     * Existing customers, converted together: a Lead with a street address
+     * uses its own; one without uses the Account's addresses, and an Account
+     * with a billing address only is shipped to there. Addresses are never mixed.
+     */
+    @IsTest
+    static void anExistingCustomersBillFallsBackToTheAccountsAddresses() {
+        Lead withAddress = enquiry('Asha', 'Mehta');
+        withAddress.Street = '1 Lead Street';
+        withAddress.City = 'Pune';
+        Lead withoutAddress = enquiry('Rohan', 'Nair');
+        Lead cityOnly = enquiry('Meera', 'Iyer');
+        cityOnly.City = 'Nagpur';
+        Lead nothingAnywhere = enquiry('Kiran', 'Rao');
+        List<Lead> leads = new List<Lead>{ withAddress, withoutAddress, cityOnly, nothingAnywhere };
+        insert leads;
+
+        List<Account> households = new List<Account>{
+            new Account(Name = 'Mehta Household', BillingStreet = '2 Account Street', BillingCity = 'Mumbai',
+                ShippingStreet = '3 Account Street', ShippingCity = 'Thane'),
+            new Account(Name = 'Nair Household', BillingStreet = '4 Account Street', BillingCity = 'Mumbai',
+                ShippingStreet = '5 Account Street', ShippingCity = 'Thane'),
+            new Account(Name = 'Iyer Household', BillingStreet = '6 Account Street', BillingCity = 'Mumbai',
+                BillingPostalCode = '400001'),
+            new Account(Name = 'Rao Household')
+        };
+        insert households;
+
+        List<LeadConversionTransactionService.ConvertRequest> requests = new List<LeadConversionTransactionService.ConvertRequest>();
+        for (Integer i = 0; i < leads.size(); i++) {
+            LeadConversionTransactionService.ConvertRequest conversionRequest = request(leads[i].Id, null, bill('CTS-ADR-2' + i, 1000));
+            conversionRequest.accountId = households[i].Id;
+            requests.add(conversionRequest);
+        }
+
+        Test.startTest();
+        List<LeadConversionTransactionService.ConvertResult> results = LeadConversionTransactionService.convertWithBill(requests);
+        Test.stopTest();
+
+        List<Order> saved = new List<Order>();
+        for (LeadConversionTransactionService.ConvertResult result : results) {
+            Assert.isTrue(result.isSuccess, 'Conversion should succeed: ' + result.errorMessage);
+            saved.add(addressOf(result.orderId));
+        }
+
+        Assert.areEqual('1 Lead Street', saved[0].BillingStreet, 'The Lead address wins');
+        Assert.areEqual('1 Lead Street', saved[0].ShippingStreet, 'The Lead address wins');
+        Assert.areEqual('Pune', saved[0].ShippingCity, 'The Lead address wins');
+
+        Assert.areEqual('4 Account Street', saved[1].BillingStreet, 'The Account billing address');
+        Assert.areEqual('5 Account Street', saved[1].ShippingStreet, 'The Account shipping address');
+        Assert.areEqual('Thane', saved[1].ShippingCity, 'The Account shipping address');
+
+        Assert.areEqual('6 Account Street', saved[2].BillingStreet, 'A full address beats a city alone');
+        Assert.areEqual('Mumbai', saved[2].BillingCity, 'Not mixed with the Lead city');
+        Assert.areEqual('6 Account Street', saved[2].ShippingStreet, 'No shipping address: the billing one');
+        Assert.areEqual('400001', saved[2].ShippingPostalCode, 'No shipping address: the billing one');
+
+        Assert.isNull(saved[3].BillingStreet, 'No address anywhere: left blank');
+        Assert.isNull(saved[3].ShippingStreet, 'No address anywhere: left blank');
+    }
+
+    /** An address already on the bill sent to the service is kept. */
+    @IsTest
+    static void anAddressOnTheBillIsKept() {
+        Lead walkIn = enquiry('Neha', 'Jain');
+        walkIn.Street = '1 Lead Street';
+        insert walkIn;
+        Order sent = bill('CTS-ADR-3', 1000);
+        sent.ShippingStreet = '9 Gift Street';
+
+        Test.startTest();
+        LeadConversionTransactionService.ConvertResult result = convertOne(walkIn.Id, null, sent);
+        Test.stopTest();
+
+        Assert.isTrue(result.isSuccess, 'Conversion should succeed: ' + result.errorMessage);
+        Order saved = addressOf(result.orderId);
+        Assert.areEqual('9 Gift Street', saved.ShippingStreet, 'The address sent');
+        Assert.areEqual('1 Lead Street', saved.BillingStreet, 'The Lead address');
+    }
 }

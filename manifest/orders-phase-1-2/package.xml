@@ -30,7 +30,6 @@
         <members>Order.Fulfillment_Status__c</members>
         <members>Order.Gift_Voucher__c</members>
         <members>Order.Loyalty_Processed_At__c</members>
-        <members>Order.Metal_Type__c</members>
         <members>Order.Net_Amount__c</members>
         <members>Order.POS_Reference_ID__c</members>
         <members>Order.Payment_Gateway__c</members>

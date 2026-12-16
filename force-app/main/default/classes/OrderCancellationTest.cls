@@ -143,6 +143,114 @@ private class OrderCancellationTest {
     }
 
     // =====================================================================
+    // The bill changes after it was paid: every figure follows
+    // =====================================================================
+
+    private static Order amountsOf(Id orderId) {
+        return [
+            SELECT Bill_Amount__c, Net_Amount__c, Points_Redeemed__c, Voucher_Discount__c, Voucher_Code__c
+            FROM Order WHERE Id = :orderId WITH SYSTEM_MODE
+        ];
+    }
+
+    private static void assertRefused(Order changes, String expected) {
+        Database.SaveResult result = Database.update(changes, false, AccessLevel.SYSTEM_MODE);
+        Assert.isFalse(result.isSuccess(), 'Refused: ' + expected);
+        Assert.isTrue(result.getErrors()[0].getMessage().contains(expected), result.getErrors()[0].getMessage());
+    }
+
+    /** Net Amount, CLV, Spend and the Pending points follow the bill, up and down; the rate stays the one earned under. */
+    @IsTest
+    static void aChangedBillMovesEveryFigureAndThePendingPoints() {
+        hold();
+        Account acct = household('Repriced Family');
+        Order sale = sell(bill(acct.Id, 10000, 1, 0));
+        Date releaseDay = ledgerRow(sale.Id, 'Earn').Credit_Date__c;
+
+        Test.startTest();
+        update as system new Order(Id = sale.Id, Bill_Amount__c = 20000);
+
+        Assert.areEqual(20000, amountsOf(sale.Id).Net_Amount__c, 'Net Amount follows the bill');
+        Assert.areEqual(20000, figuresOf(acct.Id).CLV__c, 'CLV follows');
+        Assert.areEqual(20000, figuresOf(acct.Id).Last_12M_Spend__c, 'Spend follows');
+        Assert.areEqual(400, ledgerRow(sale.Id, 'Earn').Points_Earned__c, '20,000 at the Silver 2% it was earned under');
+        Assert.areEqual(400, loyaltyOf(acct.Id).Pending_Points__c);
+
+        update as system new Order(Id = sale.Id, Bill_Amount__c = 5000);
+        Test.stopTest();
+
+        Assert.areEqual(5000, amountsOf(sale.Id).Net_Amount__c);
+        Assert.areEqual(5000, figuresOf(acct.Id).CLV__c);
+        Assert.areEqual(5000, figuresOf(acct.Id).Last_12M_Spend__c);
+        Loyalty_Transaction__c held = ledgerRow(sale.Id, 'Earn');
+        Assert.areEqual('Pending', held.Status__c);
+        Assert.areEqual(100, held.Points_Earned__c);
+        Assert.areEqual(100, held.Remaining_Points__c);
+        Assert.areEqual(releaseDay, held.Credit_Date__c, 'Still released on the same day');
+
+        release(sale.Id);
+        Assert.areEqual(100, loyaltyOf(acct.Id).Points_Balance__c, 'The points of the final bill are released');
+    }
+
+    /** Points already released stay with the customer; the money figures still follow. */
+    @IsTest
+    static void aChangedBillLeavesReleasedPointsAlone() {
+        hold();
+        Account acct = household('Released Family');
+        Order sale = sell(bill(acct.Id, 10000, 1, 0));
+        release(sale.Id);
+
+        Test.startTest();
+        update as system new Order(Id = sale.Id, Bill_Amount__c = 20000);
+        Test.stopTest();
+
+        Assert.areEqual(200, ledgerRow(sale.Id, 'Earn').Points_Earned__c, 'Not recalculated');
+        Assert.areEqual(200, loyaltyOf(acct.Id).Points_Balance__c);
+        Assert.areEqual(20000, amountsOf(sale.Id).Net_Amount__c);
+        Assert.areEqual(20000, figuresOf(acct.Id).CLV__c);
+    }
+
+    /** A Net Amount typed in by hand is put right on the same save. */
+    @IsTest
+    static void aNetAmountTypedInIsPutRight() {
+        Account acct = household('Typed Family');
+        Order sale = sell(bill(acct.Id, 10000, 1, 0));
+
+        Test.startTest();
+        update as system new Order(Id = sale.Id, Net_Amount__c = 1);
+        Test.stopTest();
+
+        Assert.areEqual(10000, amountsOf(sale.Id).Net_Amount__c);
+        Assert.areEqual(10000, figuresOf(acct.Id).CLV__c);
+    }
+
+    /** Spend and CLV count what was paid after the voucher; the nightly batch agrees. The redemption is locked. */
+    @IsTest
+    static void aRedemptionIsLockedOncePaidAndSpendIsWhatWasPaid() {
+        Account acct = household('Locked Family');
+        insert as system new Gift_Voucher__c(
+            Account__c = acct.Id, Voucher_Code__c = 'GV-LOCK', Offer_Type__c = 'Fixed Price',
+            Face_Value__c = 1000, Status__c = 'Active', Expiry_Date__c = Date.today().addDays(30)
+        );
+        Order sale = sell(withVoucher(bill(acct.Id, 10000, 1, 0), 'GV-LOCK'));
+        Assert.areEqual(9000, figuresOf(acct.Id).Last_12M_Spend__c, '10,000 less the 1,000 voucher');
+        Assert.areEqual(9000, figuresOf(acct.Id).CLV__c);
+
+        Test.startTest();
+        assertRefused(new Order(Id = sale.Id, Points_Redeemed__c = 50), GiftVoucherRedemption.REDEMPTION_LOCKED);
+        assertRefused(new Order(Id = sale.Id, Voucher_Discount__c = 500), GiftVoucherRedemption.REDEMPTION_LOCKED);
+        assertRefused(new Order(Id = sale.Id, Voucher_Code__c = null), GiftVoucherRedemption.REDEMPTION_LOCKED);
+        assertRefused(new Order(Id = sale.Id, Bill_Amount__c = 900), 'is less than the voucher discount and points already redeemed');
+        update as system new Order(Id = sale.Id, Bill_Amount__c = 12000);
+        new ShreeHariTrailingSpendBatch().execute(null, [SELECT Id, Last_12M_Spend__c FROM Account WHERE Id = :acct.Id]);
+        Test.stopTest();
+
+        Assert.areEqual(11000, amountsOf(sale.Id).Net_Amount__c, '12,000 less the voucher');
+        Assert.areEqual(11000, figuresOf(acct.Id).Last_12M_Spend__c, 'Trigger and nightly batch agree');
+        Assert.areEqual(11000, figuresOf(acct.Id).CLV__c);
+    }
+
+    // =====================================================================
     // The cancellation period (A35)
     // =====================================================================
 

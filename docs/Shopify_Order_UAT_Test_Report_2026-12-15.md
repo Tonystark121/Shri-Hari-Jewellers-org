@@ -10,12 +10,12 @@ This report tests every point in [Shopify_Order_To_Order_OrderItem.md](Shopify_O
 |---|---|
 | Test cases in the plan | 47 (T01–T47), plus 5 extra rules from sections 2.1–2.4 |
 | Pass | 44 |
-| Fail | 1: T16, CLV not recalculated (finding F3) |
+| Fail | 1 on 2026-12-15: T16, CLV not recalculated (finding F3). **Fixed on 2026-12-16** |
 | Not checked | 2: T32 (only visible in Setup), and the "SKU on 2 Products" error (no such data in UAT) |
 | Real staging records processed | 49 records of 5 Shopify orders, plus 1 real record failed on purpose (T38) |
 | Hand-made QA records | 47, all with Shopify ids starting `QA-` and fictitious customers "OrderTest N Family (QA)" |
 
-The batch logic works as the document describes. The problems are in the UAT setup and data (F1, F2, F4) and in one known defect (F3).
+The batch logic works as the document describes. The open problems are in the UAT setup and data (F1, F2, F4). The one defect found (F3) was fixed on 2026-12-16.
 
 ## 2. Findings
 
@@ -23,7 +23,7 @@ The batch logic works as the document describes. The problems are in the UAT set
 |---|---|---|---|
 | F1 | **Blocker for real data** | **Products are not synced.** Only 26 Products have a Shopify variant id. Staging Product has 126,516 New records and 18 Processed. Only **41 of 21,851** staging order records (**5 of 3,746** Shopify orders) have all their products in Salesforce. Every other order will fail with *"The product of line_items[0] … was not found"*. | Run the product sync before the order batch (section 5, check 2). |
 | F2 | **High** | **The active release flow waits 2 minutes, not 7 days.** Its description ends "for testing changes". The repo version and custom metadata (7) say 7 days. Effect: the Pending row shows Credit Date = today + 7, but the points are released about 2 minutes later. | Set the scheduled path back to 7 days in UAT once testing ends. The repo version is correct for production. |
-| F3 | **Medium (known defect, still open)** | **CLV goes stale when a paid order's amount changes.** Net Amount is only set when the order earns. After that, Bill Amount and Last 12 Month Spend follow the new amount, but Net Amount and CLV do not. T16: Bill 5,000 → 9,940, Spend 9,940, **CLV 5,000**. T17: Bill 3,060, **CLV 5,000**. This was first reported in the 2026-12-02 audit. | Decide whether Net Amount should follow Bill Amount on Shopify orders (no voucher or points there). The document's T16 expectation ("spend and CLV recalculated") is not met today. |
+| F3 | ✅ **Fixed** (deployed to UAT 2026-12-16, 0Afh2000000HivtCAC) | **Net Amount, CLV and Last 12 Month Spend now follow the bill when a paid order's amount changes**, whether the change comes from Shopify, a manual edit or POS. Checked in UAT after the fix: T16's order has Bill 9,940 and Net 9,940; T17's order has Bill 3,060, Net 3,060 and CLV 3,060. Net Amount agrees with the bill on all 27 processed orders. *Found on 2026-12-15:* Net Amount was only set when the order earned, so it and CLV stayed at 5,000 on both orders. | Nothing. The current rules are in section 3.5 of the order document. |
 | F4 | **Medium** | **System Administrator cannot see 5 new Order fields:** Cancelled At, Cancel Reason, Loyalty Reversed At, Line Items Price and Total Duties. Only the `ShreeHari_CRM_User` permission set grants them, so admins do not see them on the Order page. For the same reason this test could not read them (see section 4). | Grant read access on the System Administrator profile, or assign the permission set to admins. |
 | F5 | Low | **A record without `updated_at` clears the Order's Shopify Updated At.** The record is applied, as documented. But after that, the Order has nothing to compare, so any *older* record is applied as well, when it should have been Skipped. 48 real New `pending` records have no `updated_at`. | Keep the stored Shopify Updated At when the record has none. Or document this behaviour. |
 | F6 | Low | 5 real New records have an empty `line_items` (e.g. SO-128 to SO-131). They will fail with *"no line with a quantity above zero"*. | Ask the Shopify team (similar to P3). |
@@ -63,8 +63,8 @@ The batch logic works as the document describes. The problems are in the UAT set
 | T13 | QA SO-21997 → SO-21998 | ✅ | Draft `pending` → Activated `paid`. One Earn row, 100 pts Pending. |
 | T14 | QA SO-21999 → SO-22000 → SO-22001 | ✅ | Stays Draft. Payment Status `pending` → `unpaid` → `authorized`. No loyalty. |
 | T15 | Real SO-15578 to SO-20418 (8 records of #10582) | ✅ | Stays Activated. Fulfilment `unfulfilled` → `fulfilled`, Shopify Updated At advanced each time. No second Earn row. |
-| T16 | QA SO-22002 → SO-22003 (quantity 2) | ❌ | Line quantity 2, Bill 9,940, Spend 9,940 (tier → Gold), points not recalculated: as documented. **CLV stayed 5,000** because Net Amount was not updated (F3). |
-| T17 | QA SO-22004 to SO-22007 | ✅ (CLV as F3) | Line added (2 lines), removed (1 line), product changed on the same line id (deleted and created again). Ends Activated every time. One Earn row. |
+| T16 | QA SO-22002 → SO-22003 (quantity 2) | ❌ → ✅ fixed 2026-12-16 | Line quantity 2, Bill 9,940, Spend 9,940 (tier → Gold). On 2026-12-15 CLV stayed 5,000 because Net Amount was not updated (F3). After the fix the order was saved again and Net Amount is 9,940, counted in full in CLV. The staging record itself was not sent again; an automated test covers a re-sent order. |
+| T17 | QA SO-22004 to SO-22007 | ✅ (CLV fixed 2026-12-16, F3) | Line added (2 lines), removed (1 line), product changed on the same line id (deleted and created again). Ends Activated every time. One Earn row. |
 | T18 | QA SO-22008 → SO-22009 | ✅ | Activated, `partially_refunded`, refunded 1,000. Earn row unchanged. Order leaves Spend and CLV (both 0), as K2 describes. |
 
 ### 6.4 Cancellation and refund

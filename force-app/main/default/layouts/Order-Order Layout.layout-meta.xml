@@ -121,10 +121,6 @@
             </layoutItems>
             <layoutItems>
                 <behavior>Edit</behavior>
-                <field>Metal_Type__c</field>
-            </layoutItems>
-            <layoutItems>
-                <behavior>Edit</behavior>
                 <field>Fulfillment_Status__c</field>
             </layoutItems>
             <layoutItems>

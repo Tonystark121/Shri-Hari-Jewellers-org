@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>WhatsApp_Masked__c</fullName>
+    <description>WhatsApp Number with all but the last 4 characters hidden (******3210), for users who may not see the full number. Blank when WhatsApp Number is blank.</description>
+    <externalId>false</externalId>
+    <formula>IF(ISBLANK(WhatsApp_Number__c), &quot;&quot;, &quot;******&quot; &amp; RIGHT(TRIM(WhatsApp_Number__c), 4))</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+    <inlineHelpText>Only the last 4 digits are shown.</inlineHelpText>
+    <label>WhatsApp Number (Masked)</label>
+    <required>false</required>
+    <trackHistory>false</trackHistory>
+    <type>Text</type>
+    <unique>false</unique>
+</CustomField>

@@ -20,7 +20,14 @@
  * that moves a sale's sums - its amounts, its date, its household, its
  * payment status, or the order being deleted or undeleted - recalculates
  * Last 12 Month Spend and CLV in the same transaction. Only the nightly
- * batch's window-ageing is left to the night.
+ * batch's window-ageing is left to the night. Both are totals of Net Amount,
+ * what the customer really paid.
+ *
+ * An Order already processed keeps its figures in step on every later save,
+ * whoever makes it: Net Amount is calculated again from the bill, the points
+ * still Pending follow it (LoyaltyEngine.recalculatePending), and the points
+ * and voucher redeemed on it are locked. Points already released stay as
+ * they are.
  *
  * Every other save (Draft orders, a partly paid order, activation,
  * fulfilment changes, the stamping update itself) passes through untouched.
@@ -97,6 +104,16 @@ public without sharing class OrderTriggerHandler {
         if (!due.isEmpty()) {
             GiftVoucherRedemption.beforeSave(due);
         }
+
+        List<Order> processed = new List<Order>();
+        for (Order orderRecord : newOrders) {
+            if (oldOrders.get(orderRecord.Id).Loyalty_Processed_At__c != null) {
+                processed.add(orderRecord);
+            }
+        }
+        if (!processed.isEmpty()) {
+            GiftVoucherRedemption.beforeSaveOfProcessed(processed, oldOrders);
+        }
     }
 
     public static void afterInsert(List<Order> newOrders) {
@@ -123,6 +140,20 @@ public without sharing class OrderTriggerHandler {
             }
         }
         reverse(undone);
+
+        // The bill of a processed sale has changed: the points it earned
+        // follow, as long as they are still Pending. A sale undone has none.
+        List<Order> repriced = new List<Order>();
+        for (Order orderRecord : newOrders) {
+            Order old = oldOrders.get(orderRecord.Id);
+            if (old.Loyalty_Processed_At__c != null
+                && orderRecord.Net_Amount__c != old.Net_Amount__c
+                && orderRecord.Status != STATUS_CANCELLED
+                && orderRecord.Payment_Status__c != PAYMENT_STATUS_REFUNDED) {
+                repriced.add(orderRecord);
+            }
+        }
+        LoyaltyEngine.recalculatePending(repriced);
 
         // An edit that moves the figures of a sale recalculates them at
         // once, like the old roll-up did. The orders processed above are
@@ -325,8 +356,8 @@ public without sharing class OrderTriggerHandler {
      * orders, so Customer_Tier__c moves as soon as the bill lands instead of
      * waiting for the nightly ShreeHariTrailingSpendBatch.
      *
-     * Last 12 Month Spend keeps the rule the bill trigger had: the total of
-     * Bill Amount for the paid orders dated inside the batch's window,
+     * Last 12 Month Spend is the total of Net Amount - the same figure the
+     * nightly batch uses - for the paid orders dated inside its window,
      * rounded to 2 decimals, written only when the figure has changed. CLV
      * is what its old roll-up was: the Net Amount of every paid order, all
      * time. The trigger owns both figures in real time - create, edit,
@@ -381,7 +412,7 @@ public without sharing class OrderTriggerHandler {
 
         Map<Id, Decimal> windowTotals = new Map<Id, Decimal>();
         for (AggregateResult result : [
-            SELECT AccountId accountId, SUM(Bill_Amount__c) totalAmount
+            SELECT AccountId accountId, SUM(Net_Amount__c) totalAmount
             FROM Order
             WHERE AccountId IN :accountIds
               AND Payment_Status__c = :PAYMENT_STATUS_PAID

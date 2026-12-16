@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Net Amount follows the bill after payment; Spend and CLV are both totals of Net Amount;
+  Pending points follow; the redemption is locked once paid. Tests (RunSpecifiedTests):
+    OrderTriggerHandlerTest OrderCancellationTest LoyaltyEngineTest
+    GiftVoucherRedemptionTest ShreeHariTrailingSpendBatchTest LoyaltyPointsExpiryBatchTest
+-->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>GiftVoucherRedemption</members>
+        <members>LoyaltyEngine</members>
+        <members>OrderCancellationTest</members>
+        <members>OrderTriggerHandler</members>
+        <name>ApexClass</name>
+    </types>
+    <version>67.0</version>
+</Package>

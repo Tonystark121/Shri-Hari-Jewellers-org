@@ -228,9 +228,20 @@ Other rules:
 
 | Figure | Rule | When |
 |---|---|---|
-| Last 12 Month Spend | Sum of **Bill Amount** of the Account's Orders with Payment Status `paid`, not Cancelled, with Purchase Date inside the 365-day window | Right away on every relevant Order change; the nightly `ShreeHariTrailingSpendBatch` ages old orders out |
+| Last 12 Month Spend | Sum of **Net Amount** (what the customer really paid) of the Account's Orders with Payment Status `paid`, not Cancelled, with Purchase Date inside the 365-day window | Right away on every relevant Order change; the nightly `ShreeHariTrailingSpendBatch` ages old orders out |
 | CLV | Sum of **Net Amount** of the Account's Orders with Payment Status `paid`, not Cancelled, all time | Right away |
 | Tier | Formula on Last 12 Month Spend | Follows the figure |
+
+**When a paid order's amount changes** *(deployed to UAT 2026-12-16)* - sent again by Shopify, edited by hand, or updated by POS:
+
+| Figure | What happens |
+|---|---|
+| Net Amount | Calculated again on every save: Bill Amount − Voucher Discount − Points Redeemed. A value typed in by hand is put right. |
+| Last 12 Month Spend, CLV, tier | Follow at once |
+| Points still **Pending** | Calculated again on the new Net Amount, at the rate they were earned under. The release day does not change. |
+| Points already **released** | Not changed |
+| Points Redeemed and the voucher fields | **Locked** once paid: *"Points Redeemed and the gift voucher cannot be changed once the Order is paid. Cancel the Order to give them back, then enter it again."* |
+| Bill Amount below what was redeemed on it | Refused |
 
 So Draft orders, Cancelled orders, and orders whose Payment Status is no longer `paid` (refunded, partially refunded, …) do not count.
 
@@ -266,7 +277,7 @@ All amounts arrive in **paise** and are divided by 100 in the batch only.
 | **Shipping Price** | `Shipping_Price__c` ÷ 100 | Every record |
 | **Total Duties** | `Total_Duties__c` ÷ 100 (empty on all staging rows today) | Every record |
 | Total Refunded Amount | `Total_Refunded_Amount__c` ÷ 100 | Every record, cancel included |
-| Discount Codes | titles of `discount_code` entries in `Discount_Applications__c` | Every record |
+| Discount Codes | titles of `discount_code` and `manual` entries in `Discount_Applications__c` (the website sends codes such as WELCOME500 as `manual`); `automatic` discounts are left out | Every record |
 | Payment Gateway | gateway names in `Transactions__c` | Every record |
 | Billing / Shipping Address | `Billing_Address__c`, `Shipping_Address__c` | Every record |
 | Cancelled At | `Cancelled_At__c` (else the time of processing) | When cancelled |
@@ -364,7 +375,7 @@ Cases marked *Real data* can be checked on orders already in staging. The others
 | T13 | Draft (`pending`) → newer `paid` record | Order **Activated**, Payment Status `paid`. Earn row Pending (one only). |
 | T14 | Draft (`pending`) → newer `unpaid` / `authorized` | Stays **Draft**; Payment Status updated; no loyalty. |
 | T15 | Activated → newer `paid` record (fulfilment change, new address) | Stays Activated; Fulfillment Status and address updated. **No** second Earn row. |
-| T16 | Activated → newer record with a line's quantity or price changed | Line updated, Bill Amount updated, spend and CLV recalculated. Points are **not** recalculated. |
+| T16 | Activated → newer record with a line's quantity or price changed | Line updated. Bill Amount, Net Amount, spend and CLV all show the new amount. Pending points are recalculated; released points are not. |
 | T17 | Activated → newer record with a line added or removed | Line added or deleted; Order ends **Activated**; no second Earn row. |
 | T18 | Activated → `partially_refunded` | Stays Activated; Payment Status `partially_refunded`; Earn row unchanged (points kept). Order leaves Last 12 Month Spend and CLV (see K2). |
 
@@ -419,7 +430,7 @@ Cases marked *Real data* can be checked on orders already in staging. The others
 |---|---|---|
 | T44 | Any paid order | Bill Amount = Line Items Price − Total Discounts + Shipping Price. Tax Price shown separately. Every value = staging ÷ 100. |
 | T45 | Points for a Silver customer, Bill ₹2,145 | 40 points (2% = 42.9, down to a multiple of 10). |
-| T46 | Last 12 Month Spend and CLV after a paid order | Increase by Bill Amount (spend) and Net Amount (CLV) immediately. Draft orders do not count. |
+| T46 | Last 12 Month Spend and CLV after a paid order | Both increase by Net Amount immediately. Draft orders do not count. |
 | T47 | Order cancelled or refunded | Spend and CLV decrease by that order; tier recalculates. |
 
 ### 6.9 Real time and Order status by hand *(after deploying `manifest/staging-order-trigger/`)*
@@ -477,7 +488,7 @@ WHERE Processing_Error__c LIKE 'Not an error%'
 | K2 | `partially_refunded` keeps the points, but the whole order leaves Last 12 Month Spend and CLV, because only `paid` counts. | Tier may drop after a small part refund. Business decision needed if that is not wanted. |
 | K3 | An Activated Order that later receives a non-paid status other than `refunded` (e.g. `pending`) stays Activated, keeps its points, and leaves spend and CLV. | Not seen in data so far. |
 | K4 | A full refund leaves the Order **Activated** with Payment Status `refunded`; only a cancellation makes it Cancelled. | Reports on refunds must filter by Payment Status. |
-| K5 | Points are not recalculated when an order's amount changes after it earned. | Same rule as store bills. |
+| K5 | When an order's amount changes after it earned, only points still Pending are recalculated; released points stay. An order too small to earn any points when it was paid has no Earn row, so it earns none if its amount is raised later. | Rare; give the points by hand with Allot Loyalty Points if needed. |
 | K6 | The period is set in two places: the metadata (decides whether points are held, and the Credit Date shown on the Pending row) and the flow's fixed 7-day offset (decides when the release really happens). | If the period changes, change both. Proposed fix (not built): make the flow run on the row's Credit Date + 0 days, so the metadata alone decides. |
 | K7 | The release needs a Default Workflow User in Process Automation Settings. | Without it, Pending rows are never released. |
 | K8 | The customer and Purchase Date are fixed when the Order is created. | A later record with a different customer does not move the Order. |
@@ -528,6 +539,7 @@ WHERE Processing_Error__c LIKE 'Not an error%'
 | 2026-12-15 | Document rewritten to describe only the current behaviour, with the test plan, known behaviours and the UAT staging snapshot. |
 | 2026-12-15 | Built, not deployed (`manifest/staging-order-trigger/`): real-time processing through the existing `StagingOrderTrigger` (section 2.5); Order Status kept in step with Payment Status - validation rule `Activate_Only_When_Paid`, and a Draft Order marked paid is Activated (user's decision). |
 | 2026-12-15 | **Deployed to UAT** (quick deploy 0Afh2000000HXNmCAO of validation 0Afh2000000HV4ECAW: 6 components, 229 tests, 0 failures). Live: `StagingOrderTrigger` starts the sync on every new Shopify staging record; rule `Activate_Only_When_Paid` active. |
+| 2026-12-16 | **Deployed to UAT** (0Afh2000000HivtCAC, `manifest/order-net-amount-sync/`): finding F3 fixed. Net Amount follows the bill after payment, Spend is a total of Net Amount in the trigger as in the nightly batch, Pending points follow, and the redemption is locked once paid (user's decisions). |
 
 ### Components for production (`manifest/order-cancellation/package.xml`)
 

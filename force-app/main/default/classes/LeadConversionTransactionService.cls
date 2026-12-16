@@ -24,7 +24,9 @@
  *      Account's Business Type is blank or Unknown, the name is kept,
  *   2. save the bill on that Account as an Order with one Order Product
  *      per product bought (priced from the Standard Price Book) and
- *      activate it - an Activated Order is a completed, paid sale,
+ *      activate it - an Activated Order is a completed, paid sale. Its
+ *      billing and shipping address are the Lead's, else the Account's
+ *      (fillAddresses),
  *   3. convert the Lead into that Account with Salesforce's own conversion,
  *      which creates a new Contact on the Account from the Lead's details -
  *      or, when a Contact there already has the Lead's name, phone and
@@ -296,6 +298,7 @@ public class LeadConversionTransactionService {
             }
             orders.add(orderRecord);
         }
+        fillAddresses(orders, pending, requests, leadsById, customerByRequest);
 
         List<Database.SaveResult> orderSaves = Database.insert(orders, false, AccessLevel.SYSTEM_MODE);
         for (Integer position = 0; position < orderSaves.size(); position++) {
@@ -1062,7 +1065,8 @@ public class LeadConversionTransactionService {
             SELECT Id, FirstName, LastName, Company, Lead_Number__c, Business_Type__c, Phone, MobilePhone, Email, IsConverted, OwnerId,
                    Date_of_Birth__c, Anniversary_Date__c, Marital_Status__c, Description,
                    Store_Association__c, Campaign_Attribution__c, LeadSource,
-                   WA_Opt_In__c, SMS_Opt_In__c, Email_Opt_In__c
+                   WA_Opt_In__c, SMS_Opt_In__c, Email_Opt_In__c,
+                   Street, City, State, PostalCode, Country
             FROM Lead
             WHERE Id IN :leadIds
             WITH SYSTEM_MODE
@@ -1238,6 +1242,94 @@ public class LeadConversionTransactionService {
     // =====================================================================
     // The bill as an Order
     // =====================================================================
+
+    private static final String BILLING = 'Billing';
+    private static final String SHIPPING = 'Shipping';
+    /** The Lead's address fields have no prefix: Street, City, ... */
+    private static final String LEAD_ADDRESS = '';
+    private static final List<String> ADDRESS_PARTS = new List<String>{ 'Street', 'City', 'State', 'PostalCode', 'Country' };
+
+    /**
+     * Sets the billing and shipping address of each Order (orders and pending
+     * run in step). Both are the Lead's address, the one given for this
+     * purchase; else the existing customer Account's own, and when the
+     * Account has only one of the two, that one for both. An address already
+     * on the bill is kept.
+     */
+    private static void fillAddresses(
+        List<Order> orders,
+        List<Integer> pending,
+        List<ConvertRequest> requests,
+        Map<Id, Lead> leadsById,
+        Map<Integer, Customer> customerByRequest
+    ) {
+        Set<Id> accountIds = new Set<Id>();
+        for (Integer i : pending) {
+            if (customerByRequest.containsKey(i)) {
+                accountIds.add(customerByRequest.get(i).accountId);
+            }
+        }
+        Map<Id, Account> accounts = new Map<Id, Account>();
+        if (!accountIds.isEmpty()) {
+            accounts.putAll([
+                SELECT Id, BillingStreet, BillingCity, BillingState, BillingPostalCode, BillingCountry,
+                       ShippingStreet, ShippingCity, ShippingState, ShippingPostalCode, ShippingCountry
+                FROM Account
+                WHERE Id IN :accountIds
+                WITH SYSTEM_MODE
+            ]);
+        }
+
+        for (Integer position = 0; position < orders.size(); position++) {
+            Integer i = pending[position];
+            Map<String, Object> fromLead = addressOf(leadsById.get(requests[i].leadId), LEAD_ADDRESS);
+            Customer customer = customerByRequest.get(i);
+            Account accountRecord = customer == null ? null : accounts.get(customer.accountId);
+            Map<String, Object> accountBilling = addressOf(accountRecord, BILLING);
+            Map<String, Object> accountShipping = addressOf(accountRecord, SHIPPING);
+
+            fillAddress(orders[position], BILLING, new List<Map<String, Object>>{ fromLead, accountBilling, accountShipping });
+            fillAddress(orders[position], SHIPPING, new List<Map<String, Object>>{ fromLead, accountShipping, accountBilling });
+        }
+    }
+
+    /**
+     * Writes the first address that has a street, else the first that has
+     * anything (a city alone does not replace a full address). Always one
+     * whole address: parts of two are never mixed.
+     */
+    private static void fillAddress(Order orderRecord, String prefix, List<Map<String, Object>> addresses) {
+        if (!addressOf(orderRecord, prefix).isEmpty()) {
+            return;
+        }
+        Map<String, Object> chosen = new Map<String, Object>();
+        for (Map<String, Object> address : addresses) {
+            if (address.containsKey('Street')) {
+                chosen = address;
+                break;
+            }
+            if (chosen.isEmpty()) {
+                chosen = address;
+            }
+        }
+        for (String part : chosen.keySet()) {
+            orderRecord.put(prefix + part, chosen.get(part));
+        }
+    }
+
+    /** The filled parts of a record's address; empty without a record or an address. */
+    private static Map<String, Object> addressOf(SObject record, String prefix) {
+        Map<String, Object> address = new Map<String, Object>();
+        if (record != null) {
+            for (String part : ADDRESS_PARTS) {
+                Object value = record.get(prefix + part);
+                if (value != null) {
+                    address.put(part, value);
+                }
+            }
+        }
+        return address;
+    }
 
     /** True when a line names no product to price and save. */
     private static Boolean lineWithoutProduct(List<OrderItem> lines) {

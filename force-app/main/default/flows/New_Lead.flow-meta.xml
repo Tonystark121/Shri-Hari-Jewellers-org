@@ -624,7 +624,7 @@ adding GST Number and B2B lead checkbox</description>
         <description>For the Lead Summary: the value, or a dash when it is empty.</description>
         <name>Created_Lead_Phone</name>
         <dataType>String</dataType>
-        <expression>BLANKVALUE({!Get_Created_Lead.Phone}, &quot;—&quot;)</expression>
+        <expression>BLANKVALUE(IF({!$Permission.View_Full_Phone_Numbers}, {!Get_Created_Lead.Phone}, {!Get_Created_Lead.Phone_Masked__c}), &quot;—&quot;)</expression>
     </formulas>
     <formulas>
         <description>For the Lead Summary: the value, or a dash when it is empty.</description>
@@ -665,6 +665,18 @@ adding GST Number and B2B lead checkbox</description>
         <name>Full_Name</name>
         <dataType>String</dataType>
         <expression>TRIM(BLANKVALUE({!First_Name_Input}, &quot;&quot;) &amp; &quot; &quot; &amp; BLANKVALUE({!Last_Name_Input}, &quot;&quot;))</expression>
+    </formulas>
+    <formulas>
+        <description>The matched customer&apos;s Phone: in full with the View Full Phone Numbers permission, else masked (******3210).</description>
+        <name>Matched_Account_Phone_Display</name>
+        <dataType>String</dataType>
+        <expression>IF({!$Permission.View_Full_Phone_Numbers}, {!Get_Matched_Account.Phone}, {!Get_Matched_Account.Phone_Masked__c})</expression>
+    </formulas>
+    <formulas>
+        <description>The matched customer&apos;s WhatsApp Number: in full with the View Full Phone Numbers permission, else masked (******3210).</description>
+        <name>Matched_Account_WhatsApp_Display</name>
+        <dataType>String</dataType>
+        <expression>IF({!$Permission.View_Full_Phone_Numbers}, {!Get_Matched_Account.WhatsApp_Number__c}, {!Get_Matched_Account.WhatsApp_Masked__c})</expression>
     </formulas>
     <formulas>
         <description>Other Business Category Information is kept only when Business Category is Others.</description>
@@ -747,8 +759,8 @@ adding GST Number and B2B lead checkbox</description>
         <outputReference>Matched_Contacts</outputReference>
         <queriedFields>Id</queriedFields>
         <queriedFields>Name</queriedFields>
-        <queriedFields>Phone</queriedFields>
-        <queriedFields>MobilePhone</queriedFields>
+        <queriedFields>Phone_Masked__c</queriedFields>
+        <queriedFields>Mobile_Masked__c</queriedFields>
         <queriedFields>Email</queriedFields>
         <sortField>CreatedDate</sortField>
         <sortOrder>Asc</sortOrder>
@@ -779,6 +791,7 @@ adding GST Number and B2B lead checkbox</description>
         <queriedFields>Business_Type__c</queriedFields>
         <queriedFields>Lead_Number__c</queriedFields>
         <queriedFields>Phone</queriedFields>
+        <queriedFields>Phone_Masked__c</queriedFields>
         <queriedFields>Email</queriedFields>
         <queriedFields>LeadSource</queriedFields>
         <queriedFields>Status</queriedFields>
@@ -837,6 +850,8 @@ adding GST Number and B2B lead checkbox</description>
         <queriedFields>Business_Type__c</queriedFields>
         <queriedFields>Phone</queriedFields>
         <queriedFields>WhatsApp_Number__c</queriedFields>
+        <queriedFields>Phone_Masked__c</queriedFields>
+        <queriedFields>WhatsApp_Masked__c</queriedFields>
         <queriedFields>Email__c</queriedFields>
         <storeOutputAutomatically>true</storeOutputAutomatically>
     </recordLookups>
@@ -862,8 +877,8 @@ adding GST Number and B2B lead checkbox</description>
         <outputReference>Matched_Contacts</outputReference>
         <queriedFields>Id</queriedFields>
         <queriedFields>Name</queriedFields>
-        <queriedFields>Phone</queriedFields>
-        <queriedFields>MobilePhone</queriedFields>
+        <queriedFields>Phone_Masked__c</queriedFields>
+        <queriedFields>Mobile_Masked__c</queriedFields>
         <queriedFields>Email</queriedFields>
         <sortField>CreatedDate</sortField>
         <sortOrder>Asc</sortOrder>
@@ -977,7 +992,7 @@ adding GST Number and B2B lead checkbox</description>
                 <fieldType>Region</fieldType>
                 <fields>
                     <name>Matched_Account_Column2_Details</name>
-                    <fieldText>&lt;p&gt;&lt;span style=&quot;font-size: 12px; color: rgb(112, 110, 107);&quot;&gt;Phone&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Get_Matched_Account.Phone}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot;font-size: 12px; color: rgb(112, 110, 107);&quot;&gt;WhatsApp Number&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Get_Matched_Account.WhatsApp_Number__c}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;</fieldText>
+                    <fieldText>&lt;p&gt;&lt;span style=&quot;font-size: 12px; color: rgb(112, 110, 107);&quot;&gt;Phone&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Matched_Account_Phone_Display}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot;font-size: 12px; color: rgb(112, 110, 107);&quot;&gt;WhatsApp Number&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;strong style=&quot;font-size: 14px;&quot;&gt;{!Matched_Account_WhatsApp_Display}&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;</fieldText>
                     <fieldType>DisplayText</fieldType>
                     <styleProperties>
                         <verticalAlignment>
@@ -1058,7 +1073,7 @@ adding GST Number and B2B lead checkbox</description>
             <inputParameters>
                 <name>columns</name>
                 <value>
-                    <stringValue>[{&quot;apiName&quot;:&quot;Name&quot;,&quot;guid&quot;:&quot;column-name&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:0,&quot;label&quot;:&quot;Name&quot;,&quot;type&quot;:&quot;text&quot;},{&quot;apiName&quot;:&quot;Phone&quot;,&quot;guid&quot;:&quot;column-phone&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:1,&quot;label&quot;:&quot;Phone&quot;,&quot;type&quot;:&quot;phone&quot;},{&quot;apiName&quot;:&quot;MobilePhone&quot;,&quot;guid&quot;:&quot;column-mobilephone&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:2,&quot;label&quot;:&quot;WhatsApp Number&quot;,&quot;type&quot;:&quot;phone&quot;},{&quot;apiName&quot;:&quot;Email&quot;,&quot;guid&quot;:&quot;column-email&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:3,&quot;label&quot;:&quot;Email&quot;,&quot;type&quot;:&quot;email&quot;}]</stringValue>
+                    <stringValue>[{&quot;apiName&quot;:&quot;Name&quot;,&quot;guid&quot;:&quot;column-name&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:0,&quot;label&quot;:&quot;Name&quot;,&quot;type&quot;:&quot;text&quot;},{&quot;apiName&quot;:&quot;Phone_Masked__c&quot;,&quot;guid&quot;:&quot;column-phone&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:true,&quot;customHeaderLabel&quot;:&quot;Phone&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:1,&quot;label&quot;:&quot;Phone&quot;,&quot;type&quot;:&quot;text&quot;},{&quot;apiName&quot;:&quot;Mobile_Masked__c&quot;,&quot;guid&quot;:&quot;column-mobilephone&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:true,&quot;customHeaderLabel&quot;:&quot;WhatsApp Number&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:2,&quot;label&quot;:&quot;WhatsApp Number&quot;,&quot;type&quot;:&quot;text&quot;},{&quot;apiName&quot;:&quot;Email&quot;,&quot;guid&quot;:&quot;column-email&quot;,&quot;editable&quot;:false,&quot;hasCustomHeaderLabel&quot;:false,&quot;customHeaderLabel&quot;:&quot;&quot;,&quot;wrapText&quot;:true,&quot;order&quot;:3,&quot;label&quot;:&quot;Email&quot;,&quot;type&quot;:&quot;email&quot;}]</stringValue>
                 </value>
             </inputParameters>
             <inputsOnNextNavToAssocScrn>ResetValues</inputsOnNextNavToAssocScrn>
