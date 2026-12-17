@@ -237,6 +237,39 @@ private class ShreeHariTrailingSpendBatchTest {
         Assert.areEqual('Silver', refreshed.Customer_Tier__c, 'The tier follows the net figure');
     }
 
+    /** The figure is what the customer really paid, for sales that still stand. */
+    @IsTest
+    static void countsNetAmountAndLeavesOutCancelledRefundedAndUnpaidOrders() {
+        Account acct = household('Net Figure', null);
+        insert acct;
+        Loyalty_Record__c loyalty = [SELECT Id FROM Loyalty_Record__c WHERE Account__c = :acct.Id WITH SYSTEM_MODE];
+        loyalty.Points_Balance__c = 500;
+        update as system loyalty;
+        insert as system new Loyalty_Transaction__c(
+            Loyalty_Record__c = loyalty.Id, Transaction_Type__c = 'Bonus', Status__c = 'Active',
+            Points_Earned__c = 500, Remaining_Points__c = 500,
+            Credit_Date__c = Date.today().addDays(-60), Expiry_Date__c = Date.today().addDays(60)
+        );
+
+        Order redeemed = purchase(acct.Id, 9000.00, 10);
+        redeemed.Points_Redeemed__c = 500;
+        Order cancelled = purchase(acct.Id, 20000.00, 9);
+        Order refunded = purchase(acct.Id, 30000.00, 8);
+        Order unpaid = purchase(acct.Id, 40000.00, 7);
+        unpaid.Payment_Status__c = 'pending';
+        insert as system new List<Order>{ redeemed, cancelled, refunded, unpaid };
+        update as system new List<Order>{
+            new Order(Id = cancelled.Id, Status = 'Cancelled'),
+            new Order(Id = refunded.Id, Payment_Status__c = 'refunded')
+        };
+        // A figure that has drifted, so the batch itself has to put it right.
+        update new Account(Id = acct.Id, Last_12M_Spend__c = 99000.00);
+
+        runBatch();
+
+        Assert.areEqual(8500.00, reload(acct.Id).Last_12M_Spend__c, '9,000 less 500 points; nothing from the other three');
+    }
+
     // =====================================================================
     // Volume
     // =====================================================================

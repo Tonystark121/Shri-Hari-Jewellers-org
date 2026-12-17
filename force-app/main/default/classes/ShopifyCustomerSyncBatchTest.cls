@@ -622,6 +622,235 @@ private class ShopifyCustomerSyncBatchTest {
     }
 
     // =====================================================================
+    // Account names and phone numbers
+    // =====================================================================
+
+    @IsTest
+    static void accountNamedByPhoneTakesTheNameOnceShopifySendsIt() {
+        send(staged('701', null, null, null, '+919830012345'));
+        process();
+        Account before = account(contacts()[0].AccountId);
+        Assert.areEqual('+919830012345 Family', before.Name, 'No name was sent yet');
+
+        Staging_Customer__c named = send(staged('701', 'Asha', 'Mehta', 'asha@example.com', '+919830012345'));
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(named.Id).Processing_Status__c, 'Error: ' + result(named.Id).Processing_Error__c);
+        Assert.areEqual(1, contacts().size());
+        Assert.areEqual('Mehta', contacts()[0].LastName);
+        Assert.areEqual('Mehta Family (Asha)', account(before.Id).Name);
+    }
+
+    @IsTest
+    static void accountLeftNamedByPhoneIsCorrectedWhenTheCustomerIsSentAgain() {
+        // How earlier runs left it: the Contact has the name, the Account still has the phone number.
+        Account left = existingAccount('+919830012345 Family', 'B2C', '+919830012345', null);
+        Contact person = existingContact(left.Id, 'Asha', 'Mehta', '+919830012345', null);
+        update as system new Contact(Id = person.Id, Shopify_Customer_Id__c = '702');
+        send(staged('702', 'Asha', 'Mehta', null, '+919830012345'));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Mehta Family (Asha)', account(left.Id).Name);
+    }
+
+    @IsTest
+    static void customerWithoutANameIsNotAddedToTheAccountName() {
+        Account family = existingAccount('Ghosh Family (Ankita)', 'B2C', '+919830012345', null);
+        existingContact(family.Id, 'Ankita', 'Ghosh', '+919830012345', null);
+        Account business = existingAccount('Agarwal Jewels', 'B2B', '+919830054321', null);
+        send(staged('703', null, null, null, '+919830012345'));
+        Staging_Customer__c buyer = staged('704', null, null, null, '+919830054321');
+        buyer.B2B__c = true;
+        send(buyer);
+
+        Test.startTest();
+        process();
+        Assert.areEqual('Ghosh Family (Ankita)', account(family.Id).Name);
+        Assert.areEqual('Agarwal Jewels', account(business.Id).Name);
+
+        // Once Shopify sends the name, the person joins the family's name.
+        send(staged('703', 'Rohit', 'Ghosh', null, '+919830012345'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Ghosh Family (Ankita, Rohit)', account(family.Id).Name);
+    }
+
+    @IsTest
+    static void phoneNumberAddedByAnEarlierRunIsTakenOut() {
+        Account family = existingAccount('Ghosh Family (Ankita, +919830012345)', 'B2C', '+919830012345', null);
+        Contact noName = existingContact(family.Id, null, '+919830012345', '+919830012345', null);
+        Account single = existingAccount('Roy Family (+919830011111)', 'B2C', '+919830011111', null);
+        Contact noNameEither = existingContact(single.Id, null, '+919830011111', '+919830011111', null);
+        update as system new List<Contact>{
+            new Contact(Id = noName.Id, Shopify_Customer_Id__c = '705'),
+            new Contact(Id = noNameEither.Id, Shopify_Customer_Id__c = '706')
+        };
+        send(staged('705', null, null, null, '+919830012345'));
+        send(staged('706', null, null, null, '+919830011111'));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Ghosh Family (Ankita)', account(family.Id).Name);
+        Assert.areEqual('Roy Family', account(single.Id).Name);
+    }
+
+    @IsTest
+    static void namedPersonJoiningAnAccountNamedByPhoneGivesItTheirName() {
+        Account left = existingAccount('+919830012345 Family', 'B2C', '+919830012345', null);
+        existingContact(left.Id, null, '+919830012345', '+919830012345', null);
+        Account foreign = existingAccount('+14155550123 Family (Neha Kapoor)', 'B2C', null, 'neha@example.com');
+        send(staged('707', 'Asha', 'Mehta', null, '+919830012345'));
+        send(staged('708', 'Dev', 'Kapoor', 'neha@example.com', null));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Mehta Family (Asha)', account(left.Id).Name);
+        Assert.areEqual('Kapoor Family (Neha, Dev)', account(foreign.Id).Name);
+    }
+
+    @IsTest
+    static void namesWithoutAPhoneNumberAreLeftAlone() {
+        Map<String, String> nameByShopifyId = new Map<String, String>{
+            '711' => 'Mehta Family (Asha)',
+            '712' => 'Asha Mehta Family (000123)',
+            '713' => 'Asha Boutique',
+            '714' => 'Mehta Family'
+        };
+        Map<String, Id> accountIds = new Map<String, Id>();
+        for (String shopifyId : nameByShopifyId.keySet()) {
+            Account record = existingAccount(nameByShopifyId.get(shopifyId), 'B2C', '+919830000' + shopifyId, null);
+            Contact person = existingContact(record.Id, 'Asha', 'Mehta', '+919830000' + shopifyId, null);
+            update as system new Contact(Id = person.Id, Shopify_Customer_Id__c = shopifyId);
+            accountIds.put(shopifyId, record.Id);
+            send(staged(shopifyId, 'Aasha', 'Mehta', null, '+919830000' + shopifyId));
+        }
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        for (String shopifyId : accountIds.keySet()) {
+            Assert.areEqual(nameByShopifyId.get(shopifyId), account(accountIds.get(shopifyId)).Name);
+        }
+    }
+
+    @IsTest
+    static void phoneNumberTypedAsFirstOrLastNameStaysOutOfTheAccountName() {
+        Staging_Customer__c asLast = send(staged('715', 'Samar', '9830012345', null, '+919830012345'));
+        Staging_Customer__c asFirst = send(staged('716', '9830054321', 'Asha Mehta', null, '+919830054321'));
+
+        Test.startTest();
+        process();
+        Assert.areEqual('Samar Family', account(result(asLast.Id).Account__c).Name);
+        Assert.areEqual('Mehta Family (Asha)', account(result(asFirst.Id).Account__c).Name);
+
+        // Sent again: the names stay as they are.
+        send(staged('715', 'Samar', '9830012345', null, '+919830012345'));
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Samar Family', account(result(asLast.Id).Account__c).Name);
+    }
+
+    @IsTest
+    static void nameOfOnlySpacesOrSymbolsIsTreatedAsBlank() {
+        Map<String, String> symbolsByShopifyId = new Map<String, String>{
+            '721' => '.', '722' => ' - ', '723' => '...', '724' => '&', '725' => '_*#', '726' => '\u00A0.\u200B'
+        };
+        Map<String, Id> rowIds = new Map<String, Id>();
+        for (String shopifyId : symbolsByShopifyId.keySet()) {
+            rowIds.put(shopifyId, send(staged(
+                shopifyId, 'Smriti', symbolsByShopifyId.get(shopifyId), null, '+919830000' + shopifyId
+            )).Id);
+        }
+        Staging_Customer__c symbolFirst = send(staged('727', '.', 'Mehta', null, '+919830000727'));
+        Staging_Customer__c noName = send(staged('728', '-', '.', null, '+919830000728'));
+        Staging_Customer__c nothing = send(staged('729', null, '.', 'dot@example.com', null));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        for (String shopifyId : rowIds.keySet()) {
+            Staging_Customer__c done = result(rowIds.get(shopifyId));
+            Assert.areEqual('Smriti Family', account(done.Account__c).Name, 'Sent: ' + symbolsByShopifyId.get(shopifyId));
+            Contact person = [SELECT FirstName, LastName FROM Contact WHERE Id = :done.Contact__c WITH SYSTEM_MODE];
+            Assert.isNull(person.FirstName);
+            Assert.areEqual('Smriti', person.LastName);
+        }
+        Assert.areEqual('Mehta Family', account(result(symbolFirst.Id).Account__c).Name);
+        Assert.areEqual('+919830000728 Family', account(result(noName.Id).Account__c).Name);
+        Assert.areEqual('Failed', result(nothing.Id).Processing_Status__c, 'Email only: nothing to name the customer by');
+    }
+
+    @IsTest
+    static void namesWithSymbolsInThemAreKept() {
+        Staging_Customer__c initial = send(staged('731', 'K.', 'D\'Souza-Roy', null, '+919830000731'));
+        Staging_Customer__c bengali = send(staged('732', '\u0986\u09B6\u09BE', '\u09B0\u09BE\u09AF\u09BC', null, '+919830000732'));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('D\'Souza-Roy Family (K.)', account(result(initial.Id).Account__c).Name);
+        Assert.areEqual(
+            '\u09B0\u09BE\u09AF\u09BC Family (\u0986\u09B6\u09BE)', account(result(bengali.Id).Account__c).Name
+        );
+    }
+
+    @IsTest
+    static void accountNamedByASymbolIsCorrectedWhenTheCustomerIsSentAgain() {
+        // How earlier runs left them
+        Account withFirst = existingAccount('. Family (Smriti)', 'B2C', '+919830000741', null);
+        Contact smriti = existingContact(withFirst.Id, 'Smriti', '.', '+919830000741', null);
+        Account onlySymbol = existingAccount('. Family', 'B2C', '+919830000742', null);
+        Contact unknown = existingContact(onlySymbol.Id, null, '.', '+919830000742', null);
+        Account twoWords = existingAccount('. Family (Asha Rani)', 'B2C', '+919830000743', null);
+        Contact asha = existingContact(twoWords.Id, 'Asha Rani', '.', '+919830000743', null);
+        update as system new List<Contact>{
+            new Contact(Id = smriti.Id, Shopify_Customer_Id__c = '741'),
+            new Contact(Id = unknown.Id, Shopify_Customer_Id__c = '742'),
+            new Contact(Id = asha.Id, Shopify_Customer_Id__c = '743')
+        };
+
+        Test.startTest();
+        // Twice: a corrected name stays as it is.
+        for (Integer i = 0; i < 2; i++) {
+            send(staged('741', 'Smriti', '.', null, '+919830000741'));
+            send(staged('742', null, '.', null, '+919830000742'));
+            send(staged('743', 'Asha Rani', '.', null, '+919830000743'));
+            process();
+            Assert.areEqual('Smriti Family', account(withFirst.Id).Name);
+            Assert.areEqual('+919830000742 Family', account(onlySymbol.Id).Name);
+            Assert.areEqual('Rani Family (Asha)', account(twoWords.Id).Name);
+        }
+        Test.stopTest();
+        Assert.areEqual(3, contacts().size());
+    }
+
+    @IsTest
+    static void customerWithoutANameTakesInANamedContact() {
+        existingContact(null, 'Kamala', 'Iyer', '+919830012345', null);
+        Staging_Customer__c row = send(staged('709', null, null, null, '+919830012345'));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Iyer Family (Kamala)', account(result(row.Id).Account__c).Name);
+    }
+
+    // =====================================================================
     // Batch and schedule
     // =====================================================================
 
@@ -654,6 +883,12 @@ private class ShopifyCustomerSyncBatchTest {
 
     @IsTest
     static void scheduleEvery15MinutesCreatesFourJobs() {
+        // The org may already have these jobs; the test's own transaction is never saved.
+        for (CronTrigger scheduled : [
+            SELECT Id FROM CronTrigger WHERE CronJobDetail.Name LIKE 'Shopify Customer Sync :%' WITH SYSTEM_MODE
+        ]) {
+            System.abortJob(scheduled.Id);
+        }
         Test.startTest();
         ShopifyCustomerSyncBatch.scheduleEvery15Minutes();
         Test.stopTest();

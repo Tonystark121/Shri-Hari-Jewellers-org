@@ -1433,8 +1433,61 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(0, syncJobs(), 'Nothing waiting, nothing started');
     }
 
+    /**
+     * In real time the batch runs as the user who saved the staging record,
+     * the website integration user, who has no access to the loyalty
+     * settings, the Orders or the Accounts of its own.
+     */
+    @IsTest
+    static void paidOrderIsProcessedForAUserWithoutAccess() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 5000);
+        User integration = new User(
+            LastName = 'OSB Integration', Alias = 'osbint', Email = 'osb.integration@example.com',
+            Username = 'osb.integration.' + System.currentTimeMillis() + '@example.com',
+            ProfileId = [SELECT Id FROM Profile WHERE Name = 'Minimum Access - Salesforce'].Id,
+            TimeZoneSidKey = 'Asia/Kolkata', LocaleSidKey = 'en_IN', EmailEncodingKey = 'UTF-8', LanguageLocaleKey = 'en_US'
+        );
+        insert as system integration;
+        LoyaltyEngine.cancellationPeriodForTest = 7;
+        List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 500000) };
+        Id paidId;
+        Id cancelledId;
+
+        Test.startTest();
+        System.runAs(integration) {
+            paidId = send(stage('6901', 'paid', 500000, lines, '2026-11-18T05:00:00Z')).Id;
+            process();
+        }
+        Assert.areEqual('Processed', result(paidId).Processing_Status__c, 'Error: ' + result(paidId).Processing_Error__c);
+        Id orderId = result(paidId).Order__c;
+        Assert.areEqual('Activated', [SELECT Status FROM Order WHERE Id = :orderId WITH SYSTEM_MODE].Status);
+        Loyalty_Transaction__c earned = [
+            SELECT Status__c, Points_Earned__c FROM Loyalty_Transaction__c WHERE Order__c = :orderId WITH SYSTEM_MODE
+        ];
+        Assert.areEqual('Pending', earned.Status__c);
+        Assert.areEqual(100, earned.Points_Earned__c, '2% of 5,000');
+
+        System.runAs(integration) {
+            Staging_Order__c cancelled = stage('6901', 'voided', 500000, lines, '2026-11-18T06:00:00Z');
+            cancelled.Cancelled__c = true;
+            cancelledId = send(cancelled).Id;
+            process();
+        }
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(cancelledId).Processing_Status__c, 'Error: ' + result(cancelledId).Processing_Error__c);
+        Assert.areEqual('Cancelled', [SELECT Status__c FROM Loyalty_Transaction__c WHERE Id = :earned.Id WITH SYSTEM_MODE].Status__c);
+    }
+
     @IsTest
     static void scheduleEvery15MinutesCreatesFourJobs() {
+        // The org may already have these jobs; the test's own transaction is never saved.
+        for (CronTrigger scheduled : [
+            SELECT Id FROM CronTrigger WHERE CronJobDetail.Name LIKE 'Shopify Order Sync :%' WITH SYSTEM_MODE
+        ]) {
+            System.abortJob(scheduled.Id);
+        }
         Test.startTest();
         ShopifyOrderSyncBatch.scheduleEvery15Minutes();
         Test.stopTest();

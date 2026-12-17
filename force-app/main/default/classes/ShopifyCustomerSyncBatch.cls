@@ -8,7 +8,8 @@
  *
  *   1. A Contact already carries the Shopify customer id: the same person
  *      was sent again. The Contact is updated from Shopify; the Account only
- *      has its blanks filled.
+ *      has its blanks filled. An Account named by a phone number gets the
+ *      customer's name once Shopify sends it.
  *   2. No Contact has the id, but the phone or email belongs to exactly one
  *      Account (LeadTriggerHandler matching, the same as Leads): the person
  *      is linked to the Contact that is the same person, or added as a new
@@ -326,7 +327,8 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
             outcome.accountId = created.Id;
         } else {
             outcome.accountId = existing.AccountId;
-            fillAccountBlanks(person, accountById(existing.AccountId), null, outcome);
+            Account accountRecord = accountById(existing.AccountId);
+            fillAccountBlanks(person, accountRecord, nameOnceKnown(accountRecord, existing, person), outcome);
         }
         save(changes, false, 'Contact');
         return outcome;
@@ -464,14 +466,114 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
     /** The Account's name with this person added, or null to keep it (see LeadConversionTransactionService). */
     private static String nameWithMember(Account accountRecord, Person person) {
         if (accountRecord.Business_Type__c == BUSINESS_TYPE_B2C && person.businessType == BUSINESS_TYPE_B2C) {
-            return LeadConversionTransactionService.familyAccountNameWith(accountRecord.Name, person.firstName, person.lastName);
+            return familyNameWith(accountRecord.Name, person.firstName, person.lastName);
         }
-        if (accountRecord.Business_Type__c == BUSINESS_TYPE_B2B && person.businessType == BUSINESS_TYPE_B2B) {
+        if (accountRecord.Business_Type__c == BUSINESS_TYPE_B2B && person.businessType == BUSINESS_TYPE_B2B
+            && !isNamedByPhone(person.firstName, person.lastName)) {
             return LeadConversionTransactionService.businessAccountNameWith(
                 accountRecord.Name, fullName(person.firstName, person.lastName)
             );
         }
         return null;
+    }
+
+    /**
+     * The family Account's name for a customer sent again, or null to keep
+     * it. It changes only when a phone number or symbol stands in it as a
+     * name, or when the
+     * Contact was named by the phone number until now and so was never in
+     * the Account's name. A name of real names only is otherwise
+     * left alone, also when the person's own name changes.
+     */
+    private static String nameOnceKnown(Account accountRecord, Contact before, Person person) {
+        if (accountRecord.Business_Type__c != BUSINESS_TYPE_B2C || person.businessType != BUSINESS_TYPE_B2C) {
+            return null;
+        }
+        String realNames = realNamesIn(accountRecord.Name);
+        if (realNames == null && isNoName(fullName(person.firstName, person.lastName))
+            && hasNoLetterOrDigit(accountRecord.Name.normalizeSpace().removeEndIgnoreCase(' Family'))) {
+            // ". Family" of a customer who still has no name: named by the phone number, like any other.
+            return person.accountName();
+        }
+        return realNames != accountRecord.Name || isNamedByPhone(before.FirstName, before.LastName)
+            ? familyNameWith(accountRecord.Name, person.firstName, person.lastName)
+            : null;
+    }
+
+    /**
+     * The family Account's name with this person added and without any phone
+     * number or symbol standing as a name: "+919830012345 Family" + Asha Mehta = "Mehta Family (Asha)".
+     * A phone number or symbol given as the first or last name is left out, and a
+     * person with nothing else is not added. Null - keep the name as it is -
+     * when nothing changes or no real name is known yet.
+     */
+    private static String familyNameWith(String accountName, String firstName, String lastName) {
+        String name = realNamesIn(accountName);
+        String first = isNoName(firstName) ? null : firstName;
+        String last = isNoName(lastName) ? null : lastName;
+        if (String.isBlank(last)) {
+            last = first;
+            first = null;
+        }
+        if (String.isNotBlank(last)) {
+            String withPerson = LeadConversionTransactionService.familyAccountNameWith(name, first, last);
+            name = withPerson == null ? name : withPerson;
+        }
+        return name == accountName ? null : name;
+    }
+
+    private static final Pattern FAMILY_NAME = Pattern.compile('(?i)(.+?) Family(?: \\((.*)\\))?');
+
+    /**
+     * A family Account's name without what is no name in it (isNoName):
+     * "Ghosh Family (Ankita, +919830012345)" = "Ghosh Family (Ankita)" and
+     * ". Family (Smriti)" = "Smriti Family".
+     * Null when no real name stands in it; a name without any, or one
+     * that is not a family name, comes back exactly as it is.
+     */
+    private static String realNamesIn(String accountName) {
+        Matcher family = FAMILY_NAME.matcher(accountName == null ? '' : accountName.normalizeSpace());
+        if (!family.matches()) {
+            return accountName;
+        }
+        String surname = family.group(1);
+        List<String> listed = family.group(2) == null ? new List<String>() : family.group(2).split(', ');
+        List<String> members = new List<String>();
+        for (String member : listed) {
+            if (!isNoName(member)) {
+                members.add(member);
+            }
+        }
+        if (isNoName(surname)) {
+            // The members left carry their full names: the first one gives the family its surname.
+            String name = null;
+            for (String member : members) {
+                String withNext = LeadConversionTransactionService.familyAccountNameWith(name, null, member);
+                name = withNext == null ? name : withNext;
+            }
+            return name;
+        }
+        if (members.size() == listed.size()) {
+            return accountName;
+        }
+        return surname + ' Family' + (members.isEmpty() ? '' : ' (' + String.join(members, ', ') + ')');
+    }
+
+    /** True when the person has no name of their own: the phone number is the Last Name (Person.readNames). */
+    private static Boolean isNamedByPhone(String firstName, String lastName) {
+        return String.isBlank(firstName) && isPhoneNumber(lastName);
+    }
+
+    /** True for what is no name: a phone number, or only spaces and symbols. */
+    private static Boolean isNoName(String value) {
+        return hasNoLetterOrDigit(value) || isPhoneNumber(value);
+    }
+
+    /** True for a phone number: no letters, and 10 digits to match on or a number with its country code. */
+    private static Boolean isPhoneNumber(String value) {
+        return String.isNotBlank(value)
+            && Pattern.matches('[+]?[0-9 ().-]+', value.trim())
+            && (matchForm(value) != null || Pattern.matches('[+][0-9 ().-]{7,}', value.trim()));
     }
 
     /**
@@ -538,7 +640,7 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
 
         Account created = newAccount(person, defaultOwnerId());
         if (!same && person.businessType == BUSINESS_TYPE_B2C) {
-            String withBoth = LeadConversionTransactionService.familyAccountNameWith(created.Name, loose.FirstName, loose.LastName);
+            String withBoth = familyNameWith(created.Name, loose.FirstName, loose.LastName);
             if (withBoth != null) {
                 created.Name = withBoth;
             }
@@ -824,13 +926,13 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
             if (businessType == BUSINESS_TYPE_B2B) {
                 return company.left(255);
             }
-            String family = LeadConversionTransactionService.familyAccountName(firstName, lastName);
+            String family = familyNameWith(null, firstName, lastName);
             return family != null ? family : (lastName + ' Family').left(255);
         }
 
         private void readNames(Staging_Customer__c row) {
-            firstName = clean(row.First_Name__c);
-            lastName = clean(row.Last_Name__c);
+            firstName = nameOf(row.First_Name__c);
+            lastName = nameOf(row.Last_Name__c);
             if (lastName == null && firstName != null) {
                 lastName = firstName;
                 firstName = null;
@@ -852,6 +954,7 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
                 ? text(((Map<String, Object>) parsed).get('name'))
                 : (parsed instanceof String ? clean((String) parsed) : null);
             // Marked B2B without a company: still a business, named after the person.
+            name = nameOf(name);
             company = name != null ? name : fullName(firstName, lastName);
             businessType = BUSINESS_TYPE_B2B;
         }
@@ -922,6 +1025,15 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
             return ((Map<String, Object>) metafield).get('value');
         }
         return metafield;
+    }
+
+    /** A name as sent, or null when it is only spaces or symbols (".", "-", "&"): such a value is no name. */
+    private static String nameOf(String sent) {
+        return hasNoLetterOrDigit(sent) ? null : clean(sent);
+    }
+
+    private static Boolean hasNoLetterOrDigit(String value) {
+        return String.isBlank(value) || !Pattern.compile('[\\p{L}\\p{N}]').matcher(value).find();
     }
 
     /** "gid://shopify/Customer/123" and "123" are the same customer. */

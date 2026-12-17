@@ -814,6 +814,12 @@ private class ShopifyProductSyncBatchTest {
 
     @IsTest
     static void scheduleEvery15MinutesCreatesFourJobs() {
+        // The org may already have these jobs; the test's own transaction is never saved.
+        for (CronTrigger scheduled : [
+            SELECT Id FROM CronTrigger WHERE CronJobDetail.Name LIKE 'Shopify Product Sync :%' WITH SYSTEM_MODE
+        ]) {
+            System.abortJob(scheduled.Id);
+        }
         Test.startTest();
         ShopifyProductSyncBatch.scheduleEvery15Minutes();
         Test.stopTest();

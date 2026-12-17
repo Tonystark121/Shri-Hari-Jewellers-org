@@ -95,6 +95,7 @@ A customer is new when no Contact has its Shopify customer id and its phone and 
 | C-08 | Only a first name | It is used as the Last Name. | Built |
 | C-09 | No first or last name | The phone number, as sent, is the Last Name. The `name` value, the name on the address and the email are not used. | Built |
 | C-09a | No first or last name and no phone (email only) | The record is Failed: "No first name, no last name and no phone". Nothing is created. | Built |
+| C-09b | First name, last name or company name holds no letter and no digit (only spaces or symbols: `.`, `-`, `&`) | Treated as blank, so C-08, C-09 or C-09a applies: `Smriti` + `.` gives Contact `Smriti` and Account `Smriti Family`. An Account named `. Family (Smriti)` by an earlier run is corrected when the customer is sent again. | Built |
 | C-10 | Phone is not written as a 10-digit number (for example `09830012345`, `+91 (0) 98300-12345`, `0091 98300 12345`) | Saved as sent. Normalized to 10 digits (section 3.1) and matched with existing customers on that number. | Built |
 | C-10a | Phone cannot be normalized to 10 digits (a foreign number such as `+14155550123`, or two numbers in one field) | Saved as sent. Not used for matching; the customer is matched on email only. | Built |
 | C-11 | Only one address | Used for both Billing and Shipping on the Account. | Built |
@@ -134,13 +135,14 @@ This is the same person sent again, for example after a profile change in Shopif
 | ID | Scenario | What happens | Status |
 |---|---|---|---|
 | C-20 | Same customer sent again | No new records. The Contact's first name, last name, email, phone, address and tags are replaced with Shopify's values. | Built |
-| C-21 | Account details | The Account's name, phone, email and addresses are not overwritten. Only blank fields are filled. | Built |
+| C-21 | Account details | The Account's name (except C-28), phone, email and addresses are not overwritten. Only blank fields are filled. | Built |
 | C-22 | New phone or email already belongs to a different Account | That value is not applied. The rest of the update goes through. The phone is compared in its normalized form. | Built |
 | C-23 | Email consent changed | Email Opt In on the Account is set to the latest Shopify value, including a change from yes to no. | Built |
 | C-24 | Date of birth, anniversary, preferred store | Filled only when blank in Salesforce. | Built |
 | C-25 | The same customer is on several staging records in one run | They are applied in the order received. One Contact results, holding the newest values. | Built |
 | C-26 | The id is sent as `gid://shopify/Customer/123` | Treated as `123`. Both forms are the same customer. | Built |
 | C-27 | The Contact with this id has no Account | An Account is created for it and the Contact is placed under it. | Built |
+| C-28 | The Account was named by a phone number and Shopify now sends the customer's name | The family Account takes the name: `+919830012345 Family` becomes `Mehta Family (Asha)`. A phone number inside a name is taken out: `Ghosh Family (Ankita, +91…)` becomes `Ghosh Family (Ankita)`. Any other Account name is left as it is. | Built |
 
 ### 4.2 No id match, but the phone or email matches an Account
 
@@ -153,6 +155,7 @@ Matching is the same as for Leads: the phone is compared with the Account's Phon
 | C-30 | A Contact on the matched Account is the same person | That Contact gets the Shopify customer id and tags. Blank fields on the Contact and Account are filled. Nothing existing is overwritten. | Built |
 | C-31 | No Contact on the Account is the same person (for example a family member sharing the phone) | A new Contact is created under that Account. | Built |
 | C-32 | New family member on a family Account | The member is added to the Account name: `Sharma Family (Ananya)` becomes `Sharma Family (Ananya, Rohit)`. | Built |
+| C-32a | New Contact without a first or last name | The Contact is created, named by the phone number. The Account name is not changed. Once Shopify sends the name, the person is added to it. | Built |
 | C-33 | New person on a business Account, customer is B2B | The person is added to the Account name: `Agarwal Jewels & Rakesh Agarwal`. | Built |
 | C-34 | B2C customer matches a B2B Account, or the reverse | A Contact is created under the Account. The Account name is not changed. | Built |
 | C-35 | Phone matches one Account and email matches another, or one value is on two Accounts | The record is Failed. Processing Error names every matching Account with its record id. Nothing is created or changed. Staff merge or correct the Accounts, then set the record back to New. | Built |
@@ -211,7 +214,7 @@ Matching is the same as for Leads: the phone is compared with the Account's Phon
 | Type | Name |
 |---|---|
 | Apex class | `ShopifyCustomerSyncBatch` (batch and schedulable) |
-| Apex test | `ShopifyCustomerSyncBatchTest` (29 tests) |
+| Apex test | `ShopifyCustomerSyncBatchTest` (40 tests) |
 | Contact fields | `Shopify_Customer_Id__c` (unique), `Shopify_Tags__c` |
 | Account field | `Shopify_Preferred_Store__c` |
 | Staging Customer fields | `Account__c`, `Contact__c`, `Processed_At__c` |
@@ -235,3 +238,5 @@ Existing code reused: customer matching and phone clean-up from `LeadTriggerHand
 | 2026-11-27 | A customer marked B2B without a company name is now a B2B customer named after the person (A15, C-07). The phone is normalized before matching (A5, C-10, C-10a, section 3.1). |
 | 2026-11-27 | A customer without first and last name takes the phone number as Last Name; `name`, address name and email are no longer used (A16, C-09). Without a phone as well, the record fails (C-09a). |
 | 2026-12-09 | Owner of new Accounts and Contacts changed from ShreeHari Admin to the user running the job (A3, S13, C-38). |
+| 2026-12-17 | A phone number no longer stays in, or is added to, a family Account name once a real name is known (C-28, C-32a). Found in the UAT full run of 2026-12-16. A phone number typed as the first or last name is left out of the Account name too. Deployed to UAT on 2026-12-17. |
+| 2026-12-17 | A name of only spaces or symbols is treated as blank (C-09b). |

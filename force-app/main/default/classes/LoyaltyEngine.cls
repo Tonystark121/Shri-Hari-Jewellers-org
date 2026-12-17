@@ -993,6 +993,9 @@ public with sharing class LoyaltyEngine {
     /**
      * Reads tier earning rates from Loyalty_Setting__mdt.
      *
+     * In system mode: a Shopify order is saved by the website integration
+     * user, who has no access to this setting, and must earn all the same.
+     *
      * Expected metadata values:
      *
      * Silver   -> 2
@@ -1005,7 +1008,7 @@ public with sharing class LoyaltyEngine {
 
         Map<String, Decimal> rates = new Map<String, Decimal>();
         List<Loyalty_Setting__mdt> records = [
-                SELECT Tier__c, Earning_Rate__c FROM Loyalty_Setting__mdt WHERE Tier__c != null
+                SELECT Tier__c, Earning_Rate__c FROM Loyalty_Setting__mdt WHERE Tier__c != null WITH SYSTEM_MODE
             ];
 
         for ( Loyalty_Setting__mdt setting :records ) {

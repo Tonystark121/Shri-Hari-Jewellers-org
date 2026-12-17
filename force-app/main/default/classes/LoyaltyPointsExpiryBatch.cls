@@ -1,8 +1,8 @@
 /**
  * Daily loyalty points expiry.
  *
- * A lot (Loyalty_Transaction__c, Transaction_Type__c Earn or Bonus - see
- * LoyaltyEngine.LOT_TYPES) can be spent up to and including its
+ * A lot (Loyalty_Transaction__c, Transaction_Type__c Earn, Bonus or
+ * Restored - see LoyaltyEngine.LOT_TYPES) can be spent up to and including its
  * Expiry_Date__c (Credit Date + 365 for points earned on a bill, or the date
  * chosen when Bonus points were given) - see
  * LoyaltyEngine.eligibleLots(). From the next day on, whatever is still
