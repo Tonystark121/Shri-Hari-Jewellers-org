@@ -469,8 +469,8 @@ public class LeadConversionTransactionService {
      * Lead, and adds the Lead's Description (the product description) to the
      * Account's on a new line, so nothing is lost. Other values already on
      * the Account are kept; Business Type "Unknown" (the Account default)
-     * counts as blank. Salesforce's own conversion fills the other blank
-     * mapped fields.
+     * counts as blank. A blank Primary Store is filled too (storeOf).
+     * Salesforce's own conversion fills the other blank mapped fields.
      *
      * Each Lead's name is also added to the Account's name when both are of
      * the same Business Type (see businessTypeOf): a B2C Lead into a B2C
@@ -493,6 +493,7 @@ public class LeadConversionTransactionService {
         Map<Id, Integer> requestByAccount = new Map<Id, Integer>();
         Map<Id, List<String>> descriptionsByAccount = new Map<Id, List<String>>();
         Map<Id, List<Lead>> membersByAccount = new Map<Id, List<Lead>>();
+        Map<Id, Id> storeByAccount = new Map<Id, Id>();
         for (Integer i : pending) {
             Customer customer = customerByRequest.get(i);
             if (customer == null) {
@@ -509,6 +510,9 @@ public class LeadConversionTransactionService {
                 descriptionsByAccount.get(customer.accountId).add(description.trim());
             }
             membersByAccount.get(customer.accountId).add(leadRecord);
+            if (storeByAccount.get(customer.accountId) == null) {
+                storeByAccount.put(customer.accountId, storeOf(requests[i], leadRecord));
+            }
         }
         if (requestByAccount.isEmpty()) {
             return failures;
@@ -519,7 +523,7 @@ public class LeadConversionTransactionService {
         List<Integer> updatedRequests = new List<Integer>();
         for (Account accountRecord : [
             SELECT Id, Name, Email__c, WhatsApp_Number__c, Business_Type__c, Description,AccountSource,
-                   WA_Opt_In__c, SMS_Opt_In__c, Email_Opt_In__c
+                   Primary_Store__c, WA_Opt_In__c, SMS_Opt_In__c, Email_Opt_In__c
             FROM Account
             WHERE Id IN :accountIds
             WITH SYSTEM_MODE
@@ -560,6 +564,10 @@ public class LeadConversionTransactionService {
             }
             if (String.isBlank(accountRecord.WhatsApp_Number__c) && String.isNotBlank(leadRecord.MobilePhone)) {
                 changes.WhatsApp_Number__c = leadRecord.MobilePhone;
+                changed = true;
+            }
+            if (accountRecord.Primary_Store__c == null && storeByAccount.get(accountRecord.Id) != null) {
+                changes.Primary_Store__c = storeByAccount.get(accountRecord.Id);
                 changed = true;
             }
             // Opt-ins: a Lead's consent is added; consent on the Account is never removed.
@@ -608,6 +616,11 @@ public class LeadConversionTransactionService {
         return failures;
     }
 
+    /** The customer's store: the Lead's Store Association, else the Store of the bill. */
+    private static Id storeOf(ConvertRequest request, Lead leadRecord) {
+        return leadRecord.Store_Association__c != null ? leadRecord.Store_Association__c : request.orderRecord.Store__c;
+    }
+
     /** A new customer Account carrying the Lead's contact and personal details. */
     private static Account newAccountFor(ConvertRequest request, Lead leadRecord) {
         Account accountRecord = new Account(
@@ -619,7 +632,7 @@ public class LeadConversionTransactionService {
             Date_of_Birth__c = leadRecord.Date_of_Birth__c,
             Anniversary_Date__c = leadRecord.Anniversary_Date__c,
             Marital_Status__c = leadRecord.Marital_Status__c,
-            Primary_Store__c = leadRecord.Store_Association__c,
+            Primary_Store__c = storeOf(request, leadRecord),
             Campaign_Attribution__c = leadRecord.Campaign_Attribution__c,
             WA_Opt_In__c = leadRecord.WA_Opt_In__c,
             SMS_Opt_In__c = leadRecord.SMS_Opt_In__c,

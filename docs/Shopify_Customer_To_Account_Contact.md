@@ -67,7 +67,7 @@ These were not decided explicitly. They are how the process behaves today; each 
 | S2 | Shopify always sends `accepts_marketing`. If it is left out, the staging record holds "false" and Email Opt In is set to false. |
 | S3 | Metafields arrive under `metafields.custom` with the keys `date_of_birth`, `anniversary_date` and `preferred_store`, and dates are in the form `YYYY-MM-DD`. Other keys are ignored. |
 | S4 | Billing is the default address. Shipping is the first other address in `addresses`. With only one address, it is used for both. |
-| S5 | Primary Store is filled only when a Store Location has exactly the same name as the preferred store text. The text itself is always kept in Shopify Preferred Store. |
+| S5 | Primary Store is a lookup to Store Location. A blank Primary Store is filled with the Store Location that has the preferred store's name (case and spacing aside); when there is none, it is created with that name and the next Store Code `SHOPIFY-0001`, `SHOPIFY-0002`, ... A Primary Store already set is never replaced, and no Store Location is created for it. Symbols alone or a Shopify reference (`gid://...`) are not a store name and are ignored. |
 | S6 | Customers are processed one after another in the order they were received. The payload has no "last updated" time, so if Shopify sent two changes out of order, the older one would be applied last. |
 | S7 | The first name, last name and email of the family's other members, the Account owner, Account Source and Business Type of an existing Account are never changed. |
 | S8 | A blank value from Shopify never clears a value in Salesforce. Tags are the exception: they always mirror Shopify. |
@@ -103,7 +103,7 @@ A customer is new when no Contact has its Shopify customer id and its phone and 
 | C-13 | The address state is not known to Salesforce | The address is saved without the state. The record is still Processed. | Built |
 | C-14 | The address country is not known to Salesforce | The address is saved without state and country. The record is still Processed. | Built |
 | C-15 | Date of birth or anniversary is not a valid date | That date is not saved. The record is still Processed. | Built |
-| C-16 | Preferred store does not match a Store Location name | The text is saved in Shopify Preferred Store. Primary Store stays blank. | Built |
+| C-16 | Preferred store does not match a Store Location name | The Store Location is created and set as Primary Store. If the customer then fails, the new Store Location is undone too. | Built |
 | C-17 | A value Salesforce refuses (for example an email that is not an email address) | The record is Failed with Salesforce's reason. Nothing is left half created. | Built |
 | C-18 | Loyalty Record | Created automatically for the new Account by the existing Account automation, with zero balance. | Existing |
 
@@ -187,7 +187,7 @@ Matching is the same as for Leads: the phone is compared with the Account's Phon
 | second address in `addresses` | Shipping Address | Other Address |
 | `metafields.custom.date_of_birth` | Date of Birth | Birthdate |
 | `metafields.custom.anniversary_date` | Anniversary Date | Anniversary Date |
-| `metafields.custom.preferred_store` | Shopify Preferred Store; Primary Store on an exact name match | – |
+| `metafields.custom.preferred_store` | Primary Store (Store Location of that name, created when missing) | – |
 | `tags` | – | Shopify Tags (comma separated, first 255 characters) |
 | – | Account Source = Shopify (new Accounts only) | Lead Source = Shopify (new Contacts only) |
 
@@ -214,9 +214,8 @@ Matching is the same as for Leads: the phone is compared with the Account's Phon
 | Type | Name |
 |---|---|
 | Apex class | `ShopifyCustomerSyncBatch` (batch and schedulable) |
-| Apex test | `ShopifyCustomerSyncBatchTest` (40 tests) |
+| Apex test | `ShopifyCustomerSyncBatchTest` (44 tests) |
 | Contact fields | `Shopify_Customer_Id__c` (unique), `Shopify_Tags__c` |
-| Account field | `Shopify_Preferred_Store__c` |
 | Staging Customer fields | `Account__c`, `Contact__c`, `Processed_At__c` |
 | Layout | Staging Customer Layout: the three fields above added to the Processing section |
 

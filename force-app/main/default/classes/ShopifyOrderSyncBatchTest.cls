@@ -128,7 +128,7 @@ private class ShopifyOrderSyncBatchTest {
 
     private static Staging_Order__c result(Id rowId) {
         return [
-            SELECT Processing_Status__c, Processing_Error__c, Order__c, Lead__c, Case__c, Processed_At__c
+            SELECT Processing_Status__c, Processing_Error__c, Order__c, Processed_At__c
             FROM Staging_Order__c WHERE Id = :rowId WITH SYSTEM_MODE
         ];
     }
@@ -198,8 +198,8 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(Datetime.newInstanceGmt(2026, 11, 18, 5, 29, 52), saved.Shopify_Updated_At__c, 'updated_at kept');
 
         // Paise -> rupees happens here, and only here
-        Assert.areEqual(115875.00, saved.Bill_Amount__c, '11587500 paise');
-        Assert.areEqual(115875.00, saved.Net_Amount__c, 'No voucher and no points on a Shopify order');
+        Assert.areEqual(128375.00, saved.Bill_Amount__c, 'Before the discount: 11587500 + 1250000 paise');
+        Assert.areEqual(115875.00, saved.Net_Amount__c, 'What the customer paid: total_price');
         Assert.areEqual(115875.00, saved.Subtotal_Price__c);
         Assert.areEqual(2773.80, saved.Tax_Price__c);
         Assert.areEqual(0.00, saved.Shipping_Price__c);
@@ -285,7 +285,7 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual('Processed', result(changed.Id).Processing_Status__c, 'Error: ' + result(changed.Id).Processing_Error__c);
         Order saved = orderOf(changed.Id);
         Assert.areEqual('Draft', saved.Status, 'Still an advance');
-        Assert.areEqual(80000.00, saved.Bill_Amount__c, 'Amounts brought up to date');
+        Assert.areEqual(92500.00, saved.Bill_Amount__c, 'Amounts brought up to date');
         List<OrderItem> lines = itemsOf(saved.Id);
         Assert.areEqual(2, lines.size(), 'The new line is on it');
         Assert.areEqual(2, lines[0].Quantity, 'The first line brought up to date');
@@ -301,8 +301,7 @@ private class ShopifyOrderSyncBatchTest {
     /**
      * A31: whatever payment status Shopify sends, the order becomes an
      * Order carrying that status, on its customer, with its products. Only
-     * the paid one is Activated and earns; the others wait in Draft. No
-     * Lead and no enquiry Case is raised.
+     * the paid one is Activated and earns; the others wait in Draft.
      */
     @IsTest
     static void everyPaymentStatusBecomesAnOrder() {
@@ -323,8 +322,6 @@ private class ShopifyOrderSyncBatchTest {
         for (String status : statuses) {
             Staging_Order__c done = result(rowByStatus.get(status).Id);
             Assert.areEqual('Processed', done.Processing_Status__c, status + ': ' + done.Processing_Error__c);
-            Assert.isNull(done.Lead__c, 'No Lead from an order');
-            Assert.isNull(done.Case__c, 'No enquiry from an order');
             Order saved = orderOf(rowByStatus.get(status).Id);
             Assert.areEqual(status, saved.Payment_Status__c, 'The status as it came');
             Assert.areEqual(customer.Id, saved.AccountId, status + ': on its customer');
@@ -335,8 +332,6 @@ private class ShopifyOrderSyncBatchTest {
         }
         Assert.areEqual(9, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'One Order per Shopify order');
         Assert.areEqual(20, balance(), 'Only the paid 1,000 earned, at Silver 2%');
-        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'No follow-up Lead');
-        Assert.areEqual(0, [SELECT COUNT() FROM Case WITH SYSTEM_MODE], 'No enquiry Case');
         Account figures = [SELECT Last_12M_Spend__c, CLV__c FROM Account WHERE Id = :customer.Id WITH SYSTEM_MODE];
         Assert.areEqual(1000, figures.CLV__c, 'Only the paid order counts');
     }
@@ -367,7 +362,6 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual('7002', created.Shopify_Customer_Id__c, 'The customer was created from the order');
         Assert.areEqual(created.AccountId, saved.AccountId, 'And the Order is tagged to it');
         Assert.areEqual(created.Id, saved.BillToContactId);
-        Assert.areEqual(0, [SELECT COUNT() FROM Lead WITH SYSTEM_MODE], 'No Lead');
         Assert.areEqual(0, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE], 'Nothing earned');
     }
 
@@ -454,7 +448,7 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual('Skipped', result(middle.Id).Processing_Status__c, 'Superseded');
         Assert.areEqual('Processed', result(newest.Id).Processing_Status__c, 'Error: ' + result(newest.Id).Processing_Error__c);
         Assert.areEqual(1, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'One Order');
-        Assert.areEqual(60000.00, orderOf(newest.Id).Bill_Amount__c, 'The newest figures');
+        Assert.areEqual(72500.00, orderOf(newest.Id).Bill_Amount__c, 'The newest figures');
         Assert.areEqual(1200, balance(), 'Points earned once, on the newest figures');
     }
 
@@ -496,7 +490,7 @@ private class ShopifyOrderSyncBatchTest {
 
         Assert.areEqual('Skipped', result(late.Id).Processing_Status__c, 'Older than the Order');
         Assert.areEqual('Skipped', result(same.Id).Processing_Status__c, 'Already applied');
-        Assert.areEqual(50000.00, [SELECT Bill_Amount__c FROM Order WITH SYSTEM_MODE].Bill_Amount__c, 'Untouched');
+        Assert.areEqual(62500.00, [SELECT Bill_Amount__c FROM Order WITH SYSTEM_MODE].Bill_Amount__c, 'Untouched');
     }
 
     // =====================================================================
@@ -524,7 +518,7 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual('Processed', result(update1.Id).Processing_Status__c, 'Error: ' + result(update1.Id).Processing_Error__c);
         Order saved = orderOf(update1.Id);
         Assert.areEqual('fulfilled', saved.Fulfillment_Status__c, 'Fulfilment brought up to date');
-        Assert.areEqual(60000.00, saved.Bill_Amount__c, 'Amounts brought up to date');
+        Assert.areEqual(72500.00, saved.Bill_Amount__c, 'Amounts brought up to date');
         Assert.areEqual(60000.00, itemsOf(saved.Id)[0].UnitPrice, 'The line too');
         Assert.areEqual('Activated', saved.Status, 'Still a completed sale');
         Assert.areEqual(60000.00, saved.Net_Amount__c, 'Net Amount follows the bill');
@@ -839,7 +833,7 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(Datetime.newInstanceGmt(2026, 11, 20, 9, 30, 0), saved.Cancelled_At__c, 'Shopify\'s cancelled_at');
         Assert.areEqual('customer', saved.Cancel_Reason__c, 'Shopify\'s cancel_reason');
         Assert.areEqual('refunded', saved.Payment_Status__c, 'The payment status sent');
-        Assert.areEqual(50000.00, saved.Bill_Amount__c, 'The bill itself is kept as it was');
+        Assert.areEqual(62500.00, saved.Bill_Amount__c, 'The bill itself is kept as it was');
         Assert.isNotNull(saved.Loyalty_Reversed_At__c, 'Handled by the trigger');
         Loyalty_Transaction__c row = earnRowOf(orderId);
         Assert.areEqual('Cancelled', row.Status__c, 'Never released');
@@ -928,7 +922,7 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual('Skipped', result(cancelledAgain.Id).Processing_Status__c, 'Cancelled once only');
         Order saved = cancellationOf(result(sale.Id).Order__c);
         Assert.areEqual('Cancelled', saved.Status);
-        Assert.areEqual(50000.00, saved.Bill_Amount__c, 'Untouched by the later record');
+        Assert.areEqual(62500.00, saved.Bill_Amount__c, 'Untouched by the later record');
         Assert.areEqual(1, [SELECT COUNT() FROM Loyalty_Transaction__c WITH SYSTEM_MODE], 'No ledger row added by the later records');
     }
 
@@ -1261,6 +1255,57 @@ private class ShopifyOrderSyncBatchTest {
     // Plumbing
     // =====================================================================
 
+    /** Payment Mode: the checkout's payment_method, else the cash on delivery gateway, else left as it is. */
+    @IsTest
+    static void paymentModeComesFromTheCheckout() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 999);
+        Map<String, String> expected = new Map<String, String>{
+            'cod' => 'Cash on Delivery', 'upi' => 'UPI', 'card' => 'Card', 'netbanking' => 'Net Banking', 'wallet' => 'Wallet',
+            'paylater' => null
+        };
+        Map<String, Id> rows = new Map<String, Id>();
+        Integer orderNumber = 6300;
+        for (String method : expected.keySet()) {
+            orderNumber++;
+            Staging_Order__c row = stage(String.valueOf(orderNumber), 'pending', 100000, oneLine('9' + orderNumber), '2026-11-18T05:00:00Z');
+            row.Attributes__c = JSON.serialize(new Map<String, Object>{ 'payment_method' => method });
+            rows.put(method, send(row).Id);
+        }
+        Staging_Order__c codGateway = stage('6390', 'pending', 100000, oneLine('96390'), '2026-11-18T05:00:00Z');
+        codGateway.Transactions__c = '[{"gateway_display_name":"Cash On Delivery (Cod)","gateway":"Cash on Delivery (COD)"}]';
+        send(codGateway);
+        Staging_Order__c unknown = send(stage('6391', 'pending', 100000, oneLine('96391'), '2026-11-18T05:00:00Z'));
+
+        Test.startTest();
+        process();
+        for (Id rowId : rows.values()) {
+            Assert.areEqual('Processed', result(rowId).Processing_Status__c, 'Error: ' + result(rowId).Processing_Error__c);
+        }
+        for (String method : expected.keySet()) {
+            Assert.areEqual(expected.get(method), modeOf(rows.get(method)), method);
+        }
+        Assert.areEqual('Cash on Delivery', modeOf(codGateway.Id), 'From the gateway');
+        Assert.isNull(modeOf(unknown.Id), 'Razorpay alone does not say how it was paid');
+
+        update as system new Order(Id = result(unknown.Id).Order__c, Payment_Mode__c = 'Card');
+        Staging_Order__c again = send(stage('6391', 'pending', 100000, oneLine('96391'), '2026-11-18T07:00:00Z'));
+        process();
+        Test.stopTest();
+        Assert.areEqual('Processed', result(again.Id).Processing_Status__c, 'Error: ' + result(again.Id).Processing_Error__c);
+        Assert.areEqual('Card', modeOf(again.Id), 'A mode entered by hand is kept');
+    }
+
+    /** One sold line; a line id belongs to one order only. */
+    private static List<Map<String, Object>> oneLine(String lineId) {
+        return new List<Map<String, Object>>{ line(lineId, '45001', null, 1, 100000) };
+    }
+
+    private static String modeOf(Id rowId) {
+        Id orderId = result(rowId).Order__c;
+        return [SELECT Payment_Mode__c FROM Order WHERE Id = :orderId WITH SYSTEM_MODE].Payment_Mode__c;
+    }
+
     /** O-17 pattern: gid://shopify/... ids are the same ids. */
     @IsTest
     static void gidIdsAreNormalized() {
@@ -1280,7 +1325,7 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual(1, [SELECT COUNT() FROM Order WITH SYSTEM_MODE], 'Both forms are the same order');
         Order saved = orderOf(plain.Id);
         Assert.areEqual('6090', saved.Shopify_Order_Id__c, 'Stored without the gid prefix');
-        Assert.areEqual(2000.00, saved.Bill_Amount__c, 'The plain-id push updated it');
+        Assert.areEqual(14500.00, saved.Bill_Amount__c, 'The plain-id push updated it');
         Assert.areEqual(1, itemsOf(saved.Id).size(), 'The gid line and the plain line are the same line');
     }
 

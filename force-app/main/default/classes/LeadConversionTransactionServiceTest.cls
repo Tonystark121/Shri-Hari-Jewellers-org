@@ -579,6 +579,81 @@ private class LeadConversionTransactionServiceTest {
         Assert.areEqual('Wholesale buyer\nSilver anklet', saved.Description, 'Lead Description added on a new line');
     }
 
+    /** Primary Store on a new Account: the Lead's Store Association, else the bill's Store. The bill keeps its own details. */
+    @IsTest
+    static void aNewAccountGetsItsPrimaryStore() {
+        Store_Location__c leadStore = new Store_Location__c(Name = 'CTS Lead Store', Store_Code__c = 'CTSLEAD');
+        Store_Location__c billStore = new Store_Location__c(Name = 'CTS Bill Store', Store_Code__c = 'CTSBILL');
+        insert as system new List<Store_Location__c>{ leadStore, billStore };
+        Lead withoutStore = enquiry('Nila', 'Pal');
+        Lead withStore = enquiry('Omar', 'Khan');
+        withStore.Store_Association__c = leadStore.Id;
+        insert as system new List<Lead>{ withoutStore, withStore };
+
+        Order firstBill = bill('CTS-0901', 2000);
+        firstBill.Store__c = billStore.Id;
+        firstBill.POS_Reference_ID__c = 'POS-901';
+        firstBill.Payment_Mode__c = 'Cash';
+        Order secondBill = bill('CTS-0902', 2000);
+        secondBill.Store__c = billStore.Id;
+
+        Test.startTest();
+        List<LeadConversionTransactionService.ConvertResult> results = LeadConversionTransactionService.convertWithBill(
+            new List<LeadConversionTransactionService.ConvertRequest>{
+                request(withoutStore.Id, null, firstBill), request(withStore.Id, null, secondBill)
+            }
+        );
+        Test.stopTest();
+
+        Assert.isTrue(results[0].isSuccess, 'Conversion should succeed: ' + results[0].errorMessage);
+        Assert.isTrue(results[1].isSuccess, 'Conversion should succeed: ' + results[1].errorMessage);
+        Assert.areEqual(billStore.Id, primaryStoreOf(results[0].accountId), 'No store on the Lead: the bill\'s Store');
+        Assert.areEqual(leadStore.Id, primaryStoreOf(results[1].accountId), 'The Lead\'s own store comes first');
+
+        Order saved = [
+            SELECT Store__c, POS_Reference_ID__c, Payment_Mode__c FROM Order WHERE Id = :results[0].orderId WITH SYSTEM_MODE
+        ];
+        Assert.areEqual(billStore.Id, saved.Store__c);
+        Assert.areEqual('POS-901', saved.POS_Reference_ID__c);
+        Assert.areEqual('Cash', saved.Payment_Mode__c);
+    }
+
+    /** Primary Store on an existing Account: filled from the bill when blank, kept when set. */
+    @IsTest
+    static void anExistingAccountsPrimaryStoreIsFilledOnlyWhenBlank() {
+        Store_Location__c homeStore = new Store_Location__c(Name = 'CTS Home Store', Store_Code__c = 'CTSHOME');
+        Store_Location__c billStore = new Store_Location__c(Name = 'CTS Bill Store', Store_Code__c = 'CTSBILL');
+        insert as system new List<Store_Location__c>{ homeStore, billStore };
+        Lead first = enquiry('Uma', 'Roy');
+        Lead second = enquiry('Dev', 'Nath');
+        insert new List<Lead>{ first, second };
+        Account blank = new Account(Name = 'Roy Household', Phone = first.Phone);
+        Account filled = new Account(Name = 'Nath Household', Phone = second.Phone, Primary_Store__c = homeStore.Id);
+        insert as system new List<Account>{ blank, filled };
+
+        List<LeadConversionTransactionService.ConvertRequest> conversionRequests = new List<LeadConversionTransactionService.ConvertRequest>{
+            request(first.Id, null, bill('CTS-0903', 2000)), request(second.Id, null, bill('CTS-0904', 2000))
+        };
+        conversionRequests[0].accountId = blank.Id;
+        conversionRequests[1].accountId = filled.Id;
+        for (LeadConversionTransactionService.ConvertRequest conversionRequest : conversionRequests) {
+            conversionRequest.orderRecord.Store__c = billStore.Id;
+        }
+
+        Test.startTest();
+        List<LeadConversionTransactionService.ConvertResult> results = LeadConversionTransactionService.convertWithBill(conversionRequests);
+        Test.stopTest();
+
+        Assert.isTrue(results[0].isSuccess, 'Conversion should succeed: ' + results[0].errorMessage);
+        Assert.isTrue(results[1].isSuccess, 'Conversion should succeed: ' + results[1].errorMessage);
+        Assert.areEqual(billStore.Id, primaryStoreOf(blank.Id), 'Blank Primary Store filled');
+        Assert.areEqual(homeStore.Id, primaryStoreOf(filled.Id), 'Primary Store kept');
+    }
+
+    private static Id primaryStoreOf(Id accountId) {
+        return [SELECT Primary_Store__c FROM Account WHERE Id = :accountId WITH SYSTEM_MODE].Primary_Store__c;
+    }
+
     /** Two Leads converting into the same Account in one call both add their Description. */
     @IsTest
     static void everyLeadsDescriptionIsAdded() {

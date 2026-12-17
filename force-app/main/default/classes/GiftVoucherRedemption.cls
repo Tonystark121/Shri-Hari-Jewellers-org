@@ -24,7 +24,7 @@
  * The voucher's own offer, face value and bill range are not re-checked:
  * POS applied the offer, and its figures are kept on the bill.
  *
- * Net Amount = Amount - Voucher Discount - Points Redeemed: what the
+ * Net Amount = Bill Amount - Total Discounts - Voucher Discount - Points Redeemed: what the
  * customer really paid. Points are earned on it, and Last 12 Month Spend and
  * CLV are totals of it. Once a bill is processed it follows every later
  * change of the Amount, and the redemption itself is locked
@@ -146,9 +146,10 @@ public with sharing class GiftVoucherRedemption {
             }
 
             Decimal redeemed = zeroIfNull(bill.Voucher_Discount__c) + zeroIfNull(bill.Points_Redeemed__c);
-            if (bill.Bill_Amount__c != old.Bill_Amount__c && redeemed > 0 && zeroIfNull(bill.Bill_Amount__c) < redeemed) {
+            Decimal discounted = amountAfterDiscounts(bill);
+            if (discounted != amountAfterDiscounts(old) && redeemed > 0 && discounted < redeemed) {
                 bill.addError(
-                    REJECTED + 'the bill Amount (' + rupees(zeroIfNull(bill.Bill_Amount__c))
+                    REJECTED + 'the bill Amount after discounts (' + rupees(discounted)
                     + ') is less than the voucher discount and points already redeemed on it (' + rupees(redeemed) + ').'
                 );
                 continue;
@@ -169,9 +170,14 @@ public with sharing class GiftVoucherRedemption {
             || bill.Voucher_Redemption_Channel__c != old.Voucher_Redemption_Channel__c;
     }
 
-    /** What the customer really paid: the bill less the voucher discount and the points (Rs. 1 each). */
+    /** What the customer really paid: the bill less its discounts, the voucher discount and the points (Rs. 1 each). */
     private static Decimal netAmountOf(Order bill) {
-        return zeroIfNull(bill.Bill_Amount__c) - zeroIfNull(bill.Voucher_Discount__c) - zeroIfNull(bill.Points_Redeemed__c);
+        return amountAfterDiscounts(bill) - zeroIfNull(bill.Voucher_Discount__c) - zeroIfNull(bill.Points_Redeemed__c);
+    }
+
+    /** Bill Amount is the price before discounts; Total Discounts is what Shopify took off it. */
+    private static Decimal amountAfterDiscounts(Order bill) {
+        return zeroIfNull(bill.Bill_Amount__c) - zeroIfNull(bill.Total_Discounts__c);
     }
 
     private static Decimal zeroIfNull(Decimal value) {
@@ -288,7 +294,7 @@ public with sharing class GiftVoucherRedemption {
     @TestVisible
     private static String problemWithVoucherDetails(Order bill) {
         String code = bill.Voucher_Code__c.trim();
-        Decimal amount = bill.Bill_Amount__c == null ? 0 : bill.Bill_Amount__c;
+        Decimal amount = amountAfterDiscounts(bill);
 
         if (bill.Voucher_Offer_Type__c != OFFER_FIXED && bill.Voucher_Offer_Type__c != OFFER_PERCENTAGE) {
             return 'enter the Voucher Offer Type (Fixed Price or Percentage) of voucher ' + code + '.';
@@ -320,7 +326,7 @@ public with sharing class GiftVoucherRedemption {
             return 'Points Redeemed must be a whole number of 0 or more.';
         }
         // A return (negative Amount) reports no points, so only a redemption is compared with the bill.
-        Decimal payable = (bill.Bill_Amount__c == null ? 0 : bill.Bill_Amount__c) - (bill.Voucher_Discount__c == null ? 0 : bill.Voucher_Discount__c);
+        Decimal payable = amountAfterDiscounts(bill) - zeroIfNull(bill.Voucher_Discount__c);
         if (points > 0 && points > payable) {
             return 'Points Redeemed (' + points.intValue() + ') is more than the bill after the voucher discount (' + rupees(payable) + ').';
         }

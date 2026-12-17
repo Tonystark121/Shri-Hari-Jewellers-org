@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Line_Items_Subtotal_Price__c</fullName>
-    <description>Shopify line_items_subtotal_price, in rupees: the sum of the prices of all line items, after line item discounts and before order-level discounts, shipping and duties. Bill Amount = Line Items Price - order-level discounts + Shipping Price + Total Duties (tax is included in the prices unless the store charges it on top).</description>
+    <description>Shopify line_items_subtotal_price, in rupees: the sum of the prices of all line items, after line item discounts and before order-level discounts, shipping and duties. Bill Amount = Line Items Price + Shipping Price + Total Duties (tax is included in the prices unless the store charges it on top).</description>
     <inlineHelpText>The price of all products on the order, before order discounts, shipping and duties.</inlineHelpText>
     <label>Line Items Price</label>
     <precision>18</precision>

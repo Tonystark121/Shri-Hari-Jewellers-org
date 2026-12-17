@@ -141,7 +141,7 @@ The Order's Account is the customer's Account; Bill To Contact is the Contact.
 | Confirmation Number | `confirmation_number` |
 | Pickup In Store | `pickup_in_store` |
 | Shopify Updated At | `updated_at` |
-| Bill Amount | `total_price` ÷ 100 |
+| Bill Amount | (`total_price` + `total_discounts`) ÷ 100 — the price before discounts |
 | Line Items Price | `line_items_subtotal_price` ÷ 100 — the products, before order-level discounts, shipping and duties |
 | Subtotal Price | `subtotal_price` ÷ 100 — the products after all discounts |
 | Total Discounts | `total_discounts` ÷ 100 |
@@ -151,10 +151,11 @@ The Order's Account is the customer's Account; Bill To Contact is the Contact.
 | Total Refunded Amount | `total_refunded_amount` ÷ 100 |
 | Discount Codes | Titles of `discount_code` and `manual` discounts, comma separated (not automatic discounts) |
 | Payment Gateway | Distinct gateway names of `transactions` |
+| Payment Mode | `attributes.payment_method` (cod, upi, card, netbanking, wallet), else Cash on Delivery when the gateway is; otherwise left as it is |
 | Billing / Shipping address | `billing_address` / `shipping_address` |
-| Net Amount | Stamped by the trigger: Bill Amount − voucher discount − points redeemed (both 0 for Shopify) |
+| Net Amount | Stamped by the trigger: Bill Amount − Total Discounts − voucher discount − points redeemed (the last two are 0 for Shopify) |
 
-**What makes up Bill Amount** (checked against the orders in UAT staging): Bill Amount = Line Items Price − Total Discounts + Shipping Price + Total Duties. Tax Price is already inside the prices, so it is shown for information and is not added on top. Example, order #11286: 2,600 − 500 + 45 = ₹2,145, of which ₹61.17 is tax.
+**What makes up Bill Amount** (checked against the orders in UAT staging): Bill Amount = Line Items Price + Shipping Price + Total Duties, and Net Amount = Bill Amount − Total Discounts. Tax Price is already inside the prices, so it is shown for information and is not added on top. Example, order #11286: 2,600 + 45 = ₹2,645 bill, less 500 = ₹2,145 net, of which ₹61.17 is tax.
 
 ### Order Product
 

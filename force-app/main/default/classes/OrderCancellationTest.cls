@@ -210,6 +210,49 @@ private class OrderCancellationTest {
         Assert.areEqual(20000, figuresOf(acct.Id).CLV__c);
     }
 
+    /** A discount comes off the bill: Net Amount, CLV, Spend and points count only what was paid, also when it changes later. */
+    @IsTest
+    static void aDiscountComesOffNetAmountAndEveryFigure() {
+        hold();
+        Account acct = household('Discount Family');
+        Order record = bill(acct.Id, 10500, 1, 0);
+        record.Total_Discounts__c = 500;
+        Order sale = sell(record);
+        Assert.areEqual(10500, amountsOf(sale.Id).Bill_Amount__c, 'The bill keeps the full price');
+        Assert.areEqual(10000, amountsOf(sale.Id).Net_Amount__c, '10,500 less 500');
+        Assert.areEqual(10000, figuresOf(acct.Id).CLV__c);
+        Assert.areEqual(10000, figuresOf(acct.Id).Last_12M_Spend__c);
+        Assert.areEqual(200, ledgerRow(sale.Id, 'Earn').Points_Earned__c, '10,000 at Silver 2%');
+
+        Test.startTest();
+        update as system new Order(Id = sale.Id, Total_Discounts__c = 5500);
+        new ShreeHariTrailingSpendBatch().execute(null, [SELECT Id, Last_12M_Spend__c FROM Account WHERE Id = :acct.Id]);
+        Test.stopTest();
+
+        Assert.areEqual(5000, amountsOf(sale.Id).Net_Amount__c, 'A changed discount moves Net Amount');
+        Assert.areEqual(5000, figuresOf(acct.Id).CLV__c);
+        Assert.areEqual(5000, figuresOf(acct.Id).Last_12M_Spend__c, 'Trigger and nightly batch agree');
+        Assert.areEqual(100, ledgerRow(sale.Id, 'Earn').Points_Earned__c);
+    }
+
+    /** The correction of older orders: the discount is added to the bill and nothing the customer paid or earned moves. */
+    @IsTest
+    static void addingTheDiscountBackToTheBillMovesNothingElse() {
+        hold();
+        Account acct = household('Corrected Family');
+        Order sale = sell(bill(acct.Id, 10000, 1, 0));
+
+        Test.startTest();
+        update as system new Order(Id = sale.Id, Bill_Amount__c = 10500, Total_Discounts__c = 500);
+        Test.stopTest();
+
+        Assert.areEqual(10500, amountsOf(sale.Id).Bill_Amount__c);
+        Assert.areEqual(10000, amountsOf(sale.Id).Net_Amount__c);
+        Assert.areEqual(10000, figuresOf(acct.Id).CLV__c);
+        Assert.areEqual(10000, figuresOf(acct.Id).Last_12M_Spend__c);
+        Assert.areEqual(200, ledgerRow(sale.Id, 'Earn').Points_Earned__c);
+    }
+
     /** A Net Amount typed in by hand is put right on the same save. */
     @IsTest
     static void aNetAmountTypedInIsPutRight() {

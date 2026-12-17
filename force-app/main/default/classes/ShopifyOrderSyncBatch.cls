@@ -226,6 +226,17 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         return Database.getQueryLocator(pendingQuery(), AccessLevel.SYSTEM_MODE);
     }
 
+    private static final String MODE_COD = 'Cash on Delivery';
+
+    /** payment_method of the website's checkout -> Payment Mode of the Order. */
+    private static final Map<String, String> PAYMENT_MODES = new Map<String, String>{
+        'cod' => MODE_COD,
+        'upi' => 'UPI',
+        'card' => 'Card',
+        'netbanking' => 'Net Banking',
+        'wallet' => 'Wallet'
+    };
+
     /** The staging records waiting to be processed, oldest first. */
     @TestVisible
     private static String pendingQuery() {
@@ -241,7 +252,7 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             + 'Shipping_Price__c, Total_Duties__c, '
             + 'Total_Refunded_Amount__c, Customer__c, Email__c, Phone__c, Billing_Address__c, '
             + 'Shipping_Address__c, Line_Items__c, Discount_Applications__c, Transactions__c, '
-            + 'Additional_Properties__c '
+            + 'Attributes__c, Additional_Properties__c '
             + 'FROM Staging_Order__c ';
     }
 
@@ -958,7 +969,7 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             orderRecord.Confirmation_Number__c = cut(row.Confirmation_Number__c, 255);
             orderRecord.Pickup_In_Store__c = row.Pickup_In_Store__c == true;
             orderRecord.Shopify_Updated_At__c = updatedAt;
-            orderRecord.Bill_Amount__c = rupees(row.Total_Price__c);
+            orderRecord.Bill_Amount__c = billAmount();
             // What the total is made of: the products, less the discounts,
             // plus shipping and duties; tax is reported alongside.
             orderRecord.Line_Items_Subtotal_Price__c = rupees(row.Line_Items_Subtotal_Price__c);
@@ -970,6 +981,11 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             orderRecord.Total_Refunded_Amount__c = rupees(row.Total_Refunded_Amount__c);
             orderRecord.Discount_Codes__c = discountCodes();
             orderRecord.Payment_Gateway__c = gateways();
+            // Only when Shopify says it, so a value entered by hand is never blanked.
+            String mode = paymentMode();
+            if (mode != null) {
+                orderRecord.Payment_Mode__c = mode;
+            }
 
             Object billing = parse(row.Billing_Address__c);
             if (billing instanceof Map<String, Object>) {
@@ -979,6 +995,19 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             if (shipping instanceof Map<String, Object>) {
                 new ShopifyCustomerSyncBatch.Address((Map<String, Object>) shipping).applyTo(orderRecord, 'Shipping');
             }
+        }
+
+        /**
+         * The price before discounts. Shopify's total_price is already after
+         * them, so they are added back; the Order trigger takes them off
+         * again for Net Amount, which is therefore total_price.
+         */
+        private Decimal billAmount() {
+            if (row.Total_Price__c == null) {
+                return null;
+            }
+            Decimal discounts = row.Total_Discounts__c == null ? 0 : row.Total_Discounts__c;
+            return rupees(row.Total_Price__c + discounts);
         }
 
         /**
@@ -1006,6 +1035,24 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
                 }
             }
             return codes.isEmpty() ? null : cut(String.join(codes, ', '), 255);
+        }
+
+        /**
+         * How the customer paid: payment_method in the order's attributes,
+         * put there by the website's checkout. Without it, an order on the
+         * cash on delivery gateway is still known; any other gateway does
+         * not tell card from UPI, so the mode stays unknown (null).
+         */
+        private String paymentMode() {
+            Object attributes = parse(row.Attributes__c);
+            if (attributes instanceof Map<String, Object>) {
+                String method = text(((Map<String, Object>) attributes).get('payment_method'));
+                if (method != null && PAYMENT_MODES.containsKey(method.toLowerCase())) {
+                    return PAYMENT_MODES.get(method.toLowerCase());
+                }
+            }
+            String names = gateways();
+            return names != null && names.containsIgnoreCase(MODE_COD) ? MODE_COD : null;
         }
 
         /** The payment gateway names from the order's transactions. */

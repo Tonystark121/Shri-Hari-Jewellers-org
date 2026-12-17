@@ -80,9 +80,24 @@ private class ShopifyCustomerSyncBatchTest {
             SELECT Id, Name, Business_Type__c, AccountSource, Phone, Email__c, Email_Opt_In__c, OwnerId,
                    BillingStreet, BillingCity, BillingPostalCode, BillingStateCode, BillingCountryCode,
                    ShippingStreet, ShippingPostalCode, Date_of_Birth__c, Anniversary_Date__c,
-                   Primary_Store__c, Shopify_Preferred_Store__c
+                   Primary_Store__c
             FROM Account WHERE Id = :accountId WITH SYSTEM_MODE
         ];
+    }
+
+    private static Staging_Customer__c withStore(Staging_Customer__c row, String storeName) {
+        row.Metafields__c = JSON.serialize(new Map<String, Object>{
+            'custom' => new Map<String, Object>{ 'preferred_store' => storeName }
+        });
+        return row;
+    }
+
+    private static Map<String, Store_Location__c> storeLocations() {
+        Map<String, Store_Location__c> byName = new Map<String, Store_Location__c>();
+        for (Store_Location__c store : [SELECT Id, Name, Store_Code__c FROM Store_Location__c WITH SYSTEM_MODE]) {
+            byName.put(store.Name, store);
+        }
+        return byName;
     }
 
     private static Integer accountCount() {
@@ -134,7 +149,6 @@ private class ShopifyCustomerSyncBatchTest {
         Assert.areEqual('Godrej Waterside, Tower 2, Sector V, Salt Lake', created.ShippingStreet, 'Second address is Shipping');
         Assert.areEqual(Date.newInstance(1992, 8, 25), created.Date_of_Birth__c);
         Assert.areEqual(Date.newInstance(2018, 2, 14), created.Anniversary_Date__c);
-        Assert.areEqual('kolkata - gariahat', created.Shopify_Preferred_Store__c);
         Assert.areEqual(store.Id, created.Primary_Store__c, 'Store Location with the same name');
 
         List<Contact> people = contacts();
@@ -412,13 +426,15 @@ private class ShopifyCustomerSyncBatchTest {
 
     @IsTest
     static void samePersonIsLinkedAndBlanksFilled() {
+        Store_Location__c store = new Store_Location__c(Name = 'Kolkata - Gariahat', Store_Code__c = 'TGAR01');
+        insert as system store;
         Account family = existingAccount('Sharma Family (Ananya)', 'B2C', '9830012345', null);
         Contact person = existingContact(family.Id, 'Ananya', 'Sharma', '98300 12345', null);
 
         Staging_Customer__c row = staged('301', 'ananya', 'SHARMA', 'ananya@example.com', '+919830012345');
         row.Accepts_Marketing__c = true;
         row.Default_Address__c = ADDRESS_HOME;
-        row.Metafields__c = '{"custom":{"date_of_birth":"1992-08-25"}}';
+        row.Metafields__c = '{"custom":{"date_of_birth":"1992-08-25","preferred_store":"Kolkata - Gariahat"}}';
         send(row);
 
         Test.startTest();
@@ -445,7 +461,93 @@ private class ShopifyCustomerSyncBatchTest {
         Assert.areEqual('ananya@example.com', after.Email__c, 'Blank email is filled');
         Assert.areEqual('12/1 Lake View Road, Flat 4B', after.BillingStreet);
         Assert.isTrue(after.Email_Opt_In__c);
+        Assert.areEqual(store.Id, after.Primary_Store__c, 'Blank Primary Store is filled');
         Assert.areNotEqual('Shopify', after.AccountSource, 'Source of an existing Account is not changed');
+    }
+
+    /** A Primary Store already set is kept, and no Store Location is created for a store that is not used. */
+    @IsTest
+    static void aPrimaryStoreAlreadySetIsKept() {
+        Store_Location__c home = new Store_Location__c(Name = 'Howrah - G.T. Road', Store_Code__c = 'THOW01');
+        insert as system home;
+        Account family = existingAccount('Das Family (Meera)', 'B2C', '9830077777', null);
+        update as system new Account(Id = family.Id, Primary_Store__c = home.Id);
+        existingContact(family.Id, 'Meera', 'Das', '9830077777', null);
+
+        Staging_Customer__c row = send(withStore(staged('501', 'Meera', 'Das', null, '+919830077777'), 'Kolkata - Gariahat'));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Staging_Customer__c done = result(row.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.areEqual(family.Id, done.Account__c);
+        Assert.areEqual(home.Id, account(family.Id).Primary_Store__c, 'An existing Primary Store is not replaced');
+        Assert.areEqual(1, storeLocations().size(), 'No Store Location is created for it');
+    }
+
+    /** A store Salesforce does not have is created once and used by every customer of it, new or existing. */
+    @IsTest
+    static void aMissingStoreIsCreatedOnce() {
+        insert as system new Store_Location__c(Name = 'Rashbehari', Store_Code__c = 'SHOPIFY-0007');
+        Account family = existingAccount('Das Family (Meera)', 'B2C', '9830077777', null);
+        existingContact(family.Id, 'Meera', 'Das', '9830077777', null);
+
+        Staging_Customer__c first = send(withStore(staged('511', 'Ravi', 'Sen', null, '+919830088881'), 'Siliguri - Hill Cart Road'));
+        Staging_Customer__c second = send(withStore(staged('512', 'Meera', 'Das', null, '+919830077777'), '  siliguri -  hill cart road '));
+        Staging_Customer__c third = send(withStore(staged('513', 'Ira', 'Bose', null, '+919830088883'), 'Howrah - G.T. Road'));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Map<String, Store_Location__c> created = storeLocations();
+        Assert.areEqual(3, created.size(), 'The one there was and the two that were missing');
+        Store_Location__c siliguri = created.get('Siliguri - Hill Cart Road');
+        Assert.areEqual('SHOPIFY-0008', siliguri.Store_Code__c, 'The next free code');
+        Assert.areEqual('SHOPIFY-0009', created.get('Howrah - G.T. Road').Store_Code__c);
+        Assert.areEqual(siliguri.Id, account(result(first.Id).Account__c).Primary_Store__c, 'A new Account');
+        Assert.areEqual(siliguri.Id, account(family.Id).Primary_Store__c, 'An existing Account with a blank Primary Store');
+        Assert.areEqual(created.get('Howrah - G.T. Road').Id, account(result(third.Id).Account__c).Primary_Store__c);
+    }
+
+    /** A store created for a customer that then fails is undone with it; the next customer still gets the store. */
+    @IsTest
+    static void aStoreCreatedForAFailedCustomerIsUndone() {
+        Staging_Customer__c refused = send(withStore(staged('521', 'Ravi', 'Sen', 'not an email', '+919830088881'), 'Howrah - G.T. Road'));
+        Staging_Customer__c next = send(withStore(staged('522', 'Ira', 'Bose', null, '+919830088882'), 'Howrah - G.T. Road'));
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Failed', result(refused.Id).Processing_Status__c);
+        Staging_Customer__c done = result(next.Id);
+        Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+        Assert.areEqual(1, storeLocations().size());
+        Assert.areEqual(storeLocations().get('Howrah - G.T. Road').Id, account(done.Account__c).Primary_Store__c);
+    }
+
+    /** Symbols alone and a Shopify reference are no store name: nothing is created and Primary Store stays blank. */
+    @IsTest
+    static void whatIsNoStoreNameCreatesNoStore() {
+        List<Staging_Customer__c> rows = new List<Staging_Customer__c>{
+            send(withStore(staged('531', 'Ravi', 'Sen', null, '+919830088881'), ' - ')),
+            send(withStore(staged('532', 'Ira', 'Bose', null, '+919830088882'), 'gid://shopify/Metaobject/123')),
+            send(withStore(staged('533', 'Tara', 'Bhat', null, '+919830088883'), ''))
+        };
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        for (Staging_Customer__c row : rows) {
+            Staging_Customer__c done = result(row.Id);
+            Assert.areEqual('Processed', done.Processing_Status__c, 'Error: ' + done.Processing_Error__c);
+            Assert.isNull(account(done.Account__c).Primary_Store__c);
+        }
+        Assert.areEqual(0, storeLocations().size());
     }
 
     @IsTest

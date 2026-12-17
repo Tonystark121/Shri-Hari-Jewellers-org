@@ -109,9 +109,11 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
                 result.Contact__c = outcome.contactId;
             } catch (SyncException e) {
                 Database.rollback(beforeRow);
+                forgetStores();
                 markFailed(result, e.getMessage());
             } catch (Exception e) {
                 Database.rollback(beforeRow);
+                forgetStores();
                 markFailed(result, 'Unexpected error: ' + e.getTypeName() + ': ' + e.getMessage() + '\n' + e.getStackTraceString());
             }
             results.add(result);
@@ -612,12 +614,8 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
             changes.Anniversary_Date__c = person.anniversary;
             changed = true;
         }
-        if (String.isBlank(existing.Shopify_Preferred_Store__c) && String.isNotBlank(person.preferredStore)) {
-            changes.Shopify_Preferred_Store__c = person.preferredStore;
-            changed = true;
-        }
-        if (existing.Primary_Store__c == null && person.storeId() != null) {
-            changes.Primary_Store__c = person.storeId();
+        if (existing.Primary_Store__c == null && person.preferredStore != null) {
+            changes.Primary_Store__c = storeIdFor(person.preferredStore);
             changed = true;
         }
         if (existing.Email_Opt_In__c != person.acceptsMarketing) {
@@ -688,8 +686,7 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
             Email_Opt_In__c = person.acceptsMarketing,
             Date_of_Birth__c = person.dateOfBirth,
             Anniversary_Date__c = person.anniversary,
-            Shopify_Preferred_Store__c = person.preferredStore,
-            Primary_Store__c = person.storeId()
+            Primary_Store__c = storeIdFor(person.preferredStore)
         );
         if (person.mailing != null) {
             person.mailing.applyTo(record, 'Billing');
@@ -778,7 +775,7 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
         return [
             SELECT Id, Name, Phone, Email__c, Business_Type__c, OwnerId, Owner.IsActive,
                    BillingStreet, BillingCity, BillingPostalCode, ShippingStreet, ShippingCity, ShippingPostalCode,
-                   Date_of_Birth__c, Anniversary_Date__c, Primary_Store__c, Shopify_Preferred_Store__c, Email_Opt_In__c
+                   Date_of_Birth__c, Anniversary_Date__c, Primary_Store__c, Email_Opt_In__c
             FROM Account
             WHERE Id = :accountId
             WITH SYSTEM_MODE
@@ -888,6 +885,7 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
         public Address other;
         public Date dateOfBirth;
         public Date anniversary;
+        /** Name of the customer's store as Shopify sent it; null when none was sent. */
         public String preferredStore;
         public String tags;
 
@@ -916,10 +914,6 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
         /** The second address when there is one, else the default address. */
         public Address shipping() {
             return other != null ? other : mailing;
-        }
-
-        public Id storeId() {
-            return String.isBlank(preferredStore) ? null : storesByName().get(preferredStore.normalizeSpace().toLowerCase());
         }
 
         public String accountName() {
@@ -1002,7 +996,10 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
             dateOfBirth = dateOf(values.get('date_of_birth'));
             anniversary = dateOf(values.get('anniversary_date'));
             String store = text(metafieldValue(values.get('preferred_store')));
-            preferredStore = store == null ? null : store.left(255);
+            // Only a name: symbols alone or a Shopify reference (gid://...) must not become a Store Location.
+            preferredStore = hasNoLetterOrDigit(store) || store.startsWithIgnoreCase('gid://')
+                ? null
+                : store.normalizeSpace().left(STORE_NAME_LENGTH).trim();
         }
 
         /** A metafield date (YYYY-MM-DD); null when it is not a date. */
@@ -1238,17 +1235,58 @@ public without sharing class ShopifyCustomerSyncBatch implements Database.Batcha
     // Store Locations
     // =====================================================================
 
-    private static Map<String, Id> stores;
+    /** Length of the Store Location name. */
+    private static final Integer STORE_NAME_LENGTH = 80;
+    /** Store Code of a Store Location created here: SHOPIFY-0001, SHOPIFY-0002, ... */
+    private static final String STORE_CODE_PREFIX = 'SHOPIFY-';
 
-    /** Store Locations by name (lower case), for the preferred store. */
-    private static Map<String, Id> storesByName() {
-        if (stores == null) {
-            stores = new Map<String, Id>();
-            for (Store_Location__c store : [SELECT Id, Name FROM Store_Location__c WITH SYSTEM_MODE LIMIT 2000]) {
-                stores.put(store.Name.normalizeSpace().toLowerCase(), store.Id);
+    /** Store Locations by name (lower case). */
+    private static Map<String, Id> stores;
+    /** The highest number used in a SHOPIFY- Store Code. */
+    private static Integer lastStoreNumber;
+
+    /**
+     * The Store Location with this name (case and spacing aside), created
+     * when there is none. Call it only to fill a blank Primary Store, so no
+     * Store Location is created without being used. Null for no name.
+     */
+    private static Id storeIdFor(String storeName) {
+        if (storeName == null) {
+            return null;
+        }
+        loadStores();
+        String key = storeName.toLowerCase();
+        if (!stores.containsKey(key)) {
+            Store_Location__c created = new Store_Location__c(
+                Name = storeName,
+                Store_Code__c = STORE_CODE_PREFIX + String.valueOf(lastStoreNumber + 1).leftPad(4, '0')
+            );
+            save(created, true, 'Store Location');
+            lastStoreNumber++;
+            stores.put(key, created.Id);
+        }
+        return stores.get(key);
+    }
+
+    private static void loadStores() {
+        if (stores != null) {
+            return;
+        }
+        stores = new Map<String, Id>();
+        lastStoreNumber = 0;
+        for (Store_Location__c store : [SELECT Id, Name, Store_Code__c FROM Store_Location__c WITH SYSTEM_MODE ORDER BY CreatedDate DESC, Id DESC]) {
+            // Newest first, so the oldest of two with the same name is the one used
+            stores.put(store.Name.normalizeSpace().toLowerCase(), store.Id);
+            String storeNumber = store.Store_Code__c.toUpperCase().removeStart(STORE_CODE_PREFIX);
+            if (storeNumber != store.Store_Code__c.toUpperCase() && storeNumber.isNumeric() && storeNumber.length() < 10) {
+                lastStoreNumber = Math.max(lastStoreNumber, Integer.valueOf(storeNumber));
             }
         }
-        return stores;
+    }
+
+    /** After a rollback: a Store Location created for the failed record no longer exists. */
+    private static void forgetStores() {
+        stores = null;
     }
 
     // =====================================================================

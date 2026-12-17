@@ -179,7 +179,7 @@ Loyalty Processed At is then stamped, so the same Order never earns again, howev
 
 | Item | Rule |
 |---|---|
-| Amount | Net Amount = Bill Amount − Voucher Discount − Points Redeemed. A Shopify order carries no voucher or points, so **Net Amount = Bill Amount = `total_price` ÷ 100**. Shipping is included. |
+| Amount | Net Amount = Bill Amount − Total Discounts − Voucher Discount − Points Redeemed. A Shopify order carries no voucher or points, so **Net Amount = `total_price` ÷ 100**, what the customer paid. Shipping is included. |
 | Rate | The tier the Account had **before** this order: Silver 2%, Gold 4%, Platinum 7%, Diamond 10% (custom metadata Loyalty Setting) |
 | Points | Net Amount × rate, rounded **down** to a multiple of 10. Example: ₹2,145 × 2% = 42.9 → **40 points** |
 | Loyalty Record | Created for the Account if it has none |
@@ -236,7 +236,7 @@ Other rules:
 
 | Figure | What happens |
 |---|---|
-| Net Amount | Calculated again on every save: Bill Amount − Voucher Discount − Points Redeemed. A value typed in by hand is put right. |
+| Net Amount | Calculated again on every save: Bill Amount − Total Discounts − Voucher Discount − Points Redeemed. A value typed in by hand is put right. |
 | Last 12 Month Spend, CLV, tier | Follow at once |
 | Points still **Pending** | Calculated again on the new Net Amount, at the rate they were earned under. The release day does not change. |
 | Points already **released** | Not changed |
@@ -270,7 +270,7 @@ All amounts arrive in **paise** and are divided by 100 in the batch only.
 | Description | `Note__c` | Every record |
 | Confirmation Number, Pickup In Store | `Confirmation_Number__c`, `Pickup_In_Store__c` | Every record |
 | Shopify Updated At | `updated_at` in `Additional_Properties__c` | Every record |
-| **Bill Amount** | `Total_Price__c` ÷ 100 | Every record |
+| **Bill Amount** | (`Total_Price__c` + `Total_Discounts__c`) ÷ 100: the price before discounts | Every record |
 | **Line Items Price** | `Line_Items_Subtotal_Price__c` ÷ 100 | Every record |
 | Subtotal Price | `Subtotal_Price__c` ÷ 100 | Every record |
 | **Total Discounts** | `Total_Discounts__c` ÷ 100 | Every record |
@@ -280,13 +280,14 @@ All amounts arrive in **paise** and are divided by 100 in the batch only.
 | Total Refunded Amount | `Total_Refunded_Amount__c` ÷ 100 | Every record, cancel included |
 | Discount Codes | titles of `discount_code` and `manual` entries in `Discount_Applications__c` (the website sends codes such as WELCOME500 as `manual`); `automatic` discounts are left out | Every record |
 | Payment Gateway | gateway names in `Transactions__c` | Every record |
+| Payment Mode | `payment_method` in `Attributes__c`: cod → Cash on Delivery, upi → UPI, card → Card, netbanking → Net Banking, wallet → Wallet. Without it, a cash on delivery gateway → Cash on Delivery. Otherwise not touched. | When known |
 | Billing / Shipping Address | `Billing_Address__c`, `Shipping_Address__c` | Every record |
 | Cancelled At | `Cancelled_At__c` (else the time of processing) | When cancelled |
 | Cancel Reason | `Cancel_Reason__c` | When cancelled |
-| Net Amount | Bill Amount − Voucher Discount − Points Redeemed (= Bill Amount for Shopify) | By the trigger when paid |
+| Net Amount | Bill Amount − Total Discounts − Voucher Discount − Points Redeemed (= `total_price` ÷ 100 for Shopify) | By the trigger when paid |
 | Loyalty Processed At / Loyalty Reversed At | Stamps | By the trigger |
 
-**How the Bill Amount is made up:** Bill Amount = Line Items Price − Total Discounts + Shipping Price (+ Total Duties). Tax is **included** in the prices and is shown separately. Example #11286: 2,600 − 500 + 45 = **2,145**, tax 61.17.
+**How the Bill Amount is made up:** Bill Amount = Line Items Price + Shipping Price (+ Total Duties). Net Amount = Bill Amount − Total Discounts. Tax is **included** in the prices and is shown separately. Example #11286: 2,600 + 45 = **2,645** bill, less 500 = **2,145** net, tax 61.17.
 
 When an existing Order is cancelled, only Status, Cancelled At, Cancel Reason, Payment Status, Total Refunded Amount and Shopify Updated At change. Lines and other amounts stay as they were.
 
@@ -429,7 +430,7 @@ Cases marked *Real data* can be checked on orders already in staging. The others
 
 | # | Case | Expected |
 |---|---|---|
-| T44 | Any paid order | Bill Amount = Line Items Price − Total Discounts + Shipping Price. Tax Price shown separately. Every value = staging ÷ 100. |
+| T44 | Any paid order | Bill Amount = Line Items Price + Shipping Price. Net Amount = Bill Amount − Total Discounts. Tax Price shown separately. Every value = staging ÷ 100. |
 | T45 | Points for a Silver customer, Bill ₹2,145 | 40 points (2% = 42.9, down to a multiple of 10). |
 | T46 | Last 12 Month Spend and CLV after a paid order | Both increase by Net Amount immediately. Draft orders do not count. |
 | T47 | Order cancelled or refunded | Spend and CLV decrease by that order; tier recalculates. |

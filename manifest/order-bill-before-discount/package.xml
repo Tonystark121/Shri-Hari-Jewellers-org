@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Bill Amount is the price before discounts; Net Amount takes Total Discounts off. Tests (RunSpecifiedTests):
+    ShopifyOrderSyncBatchTest OrderTriggerHandlerTest OrderCancellationTest LoyaltyEngineTest
+    GiftVoucherRedemptionTest ShreeHariTrailingSpendBatchTest LeadConversionTransactionServiceTest
+  Payment Mode is filled from the Shopify checkout (two new values, also on the two Order record types).
+  Run correct-existing-orders.apex right after the deploy.
+-->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>GiftVoucherRedemption</members>
+        <members>OrderCancellationTest</members>
+        <members>ShopifyOrderSyncBatch</members>
+        <members>ShopifyOrderSyncBatchTest</members>
+        <name>ApexClass</name>
+    </types>
+    <types>
+        <members>Order.Bill_Amount__c</members>
+        <members>Order.Line_Items_Subtotal_Price__c</members>
+        <members>Order.Net_Amount__c</members>
+        <members>Order.Payment_Mode__c</members>
+        <name>CustomField</name>
+    </types>
+    <types>
+        <members>Order.HIC_ShopifySync__Draft_Order</members>
+        <members>Order.HIC_ShopifySync__Order_Record</members>
+        <name>RecordType</name>
+    </types>
+    <version>67.0</version>
+</Package>

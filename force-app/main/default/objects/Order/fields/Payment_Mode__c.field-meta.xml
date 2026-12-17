@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Payment_Mode__c</fullName>
-    <description>How the customer paid at the store.</description>
+    <description>How the customer paid: chosen at the store, or the payment method of the Shopify checkout.</description>
     <label>Payment Mode</label>
     <required>false</required>
     <trackTrending>false</trackTrending>
@@ -34,6 +34,16 @@
                 <fullName>Split</fullName>
                 <default>false</default>
                 <label>Split</label>
+            </value>
+            <value>
+                <fullName>Cash on Delivery</fullName>
+                <default>false</default>
+                <label>Cash on Delivery</label>
+            </value>
+            <value>
+                <fullName>Net Banking</fullName>
+                <default>false</default>
+                <label>Net Banking</label>
             </value>
         </valueSetDefinition>
     </valueSet>
