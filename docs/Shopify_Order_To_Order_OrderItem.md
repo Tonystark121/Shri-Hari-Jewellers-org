@@ -266,6 +266,7 @@ All amounts arrive in **paise** and are divided by 100 in the batch only.
 | Payment Status | `Financial_Status__c` | Every record |
 | Fulfillment Status | `Fulfillment_Status__c` | Every record |
 | Order Reference Number | `Name__c` (e.g. `#11286`) | Every record |
+| Bill Number | `Order_Number__c` (e.g. `11286`). Left empty when another Order, such as a store bill, already has that number | Every record |
 | Description | `Note__c` | Every record |
 | Confirmation Number, Pickup In Store | `Confirmation_Number__c`, `Pickup_In_Store__c` | Every record |
 | Shopify Updated At | `updated_at` in `Additional_Properties__c` | Every record |

@@ -235,7 +235,7 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
     }
 
     private static String selectFields() {
-        return 'SELECT Id, Name, CreatedDate, Id__c, Name__c, Financial_Status__c, Fulfillment_Status__c, '
+        return 'SELECT Id, Name, CreatedDate, Id__c, Name__c, Order_Number__c, Financial_Status__c, Fulfillment_Status__c, '
             + 'Cancelled__c, Cancelled_At__c, Cancel_Reason__c, Created_At__c, Confirmation_Number__c, Note__c, Pickup_In_Store__c, '
             + 'Total_Price__c, Line_Items_Subtotal_Price__c, Subtotal_Price__c, Total_Discounts__c, Tax_Price__c, '
             + 'Shipping_Price__c, Total_Duties__c, '
@@ -459,6 +459,7 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             orderRecord.RecordTypeId = prep.orderRecordTypeId;
         }
         source.applyHeader(orderRecord);
+        prep.setBillNumber(orderRecord, source);
         if (source.cancelled == true) {
             // Carried from the first save: OrderTrigger never earns on an
             // Order that carries Cancelled At, so an order that arrives paid
@@ -549,6 +550,7 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             || existing.Status == ORDER_STATUS_ACTIVATED;
         Order changes = new Order(Id = existing.Id);
         source.applyHeader(changes);
+        prep.setBillNumber(changes, source);
         if (endsActivated && (stepsBack || existing.Status != ORDER_STATUS_ACTIVATED)) {
             changes.Status = ORDER_STATUS_ACTIVATED;
         }
@@ -596,6 +598,8 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
 
     private class Prep {
         public Map<String, Order> existingOrders = new Map<String, Order>();
+        /** The Order that already holds a bill number. */
+        private Map<String, Id> orderByBillNumber = new Map<String, Id>();
         private Map<Id, List<OrderItem>> itemsByOrder = new Map<Id, List<OrderItem>>();
         private Map<String, Contact> contactsByShopifyId = new Map<String, Contact>();
         public Map<String, Product2> productsByVariantId = new Map<String, Product2>();
@@ -610,9 +614,13 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             Set<String> customerIds = new Set<String>();
             Set<String> variantIds = new Set<String>();
             Set<String> skus = new Set<String>();
+            Set<String> billNumbers = new Set<String>();
 
             for (Source source : winners) {
                 orderIds.add(source.shopifyId);
+                if (source.orderNumber != null) {
+                    billNumbers.add(source.orderNumber);
+                }
                 if (source.customerId != null) {
                     customerIds.add(source.customerId);
                 }
@@ -624,6 +632,12 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
                         skus.add(line.sku);
                     }
                 }
+            }
+
+            for (Order holder : [
+                SELECT Id, Bill_Number__c FROM Order WHERE Bill_Number__c IN :billNumbers WITH SYSTEM_MODE
+            ]) {
+                orderByBillNumber.put(holder.Bill_Number__c, holder.Id);
             }
 
             Set<Id> orderRecordIds = new Set<Id>();
@@ -713,6 +727,22 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
             orderRecordTypeId = types.isEmpty() ? null : types[0].Id;
         }
 
+        /**
+         * Bill Number: the Shopify order number. It is unique across store
+         * bills and Shopify orders, so a number another Order already holds
+         * (a store bill with the same digits) is left out rather than losing
+         * the order; Order Reference Number still carries it.
+         */
+        public void setBillNumber(Order orderRecord, Source source) {
+            if (source.orderNumber == null) {
+                return;
+            }
+            Id holder = orderByBillNumber.get(source.orderNumber);
+            if (holder == null || holder == orderRecord.Id) {
+                orderRecord.Bill_Number__c = source.orderNumber;
+            }
+        }
+
         public List<OrderItem> itemsOf(Id orderId) {
             return itemsByOrder.containsKey(orderId) ? itemsByOrder.get(orderId) : new List<OrderItem>();
         }
@@ -797,6 +827,8 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
     private class Source {
         public Staging_Order__c row;
         public String shopifyId;
+        /** Shopify's order_number, e.g. 9325 (its name is #9325). */
+        public String orderNumber;
         public String financialStatus;
         public Boolean cancelled;
         public Datetime updatedAt;
@@ -814,6 +846,7 @@ public without sharing class ShopifyOrderSyncBatch implements Database.Batchable
         public Source(Staging_Order__c row) {
             this.row = row;
             shopifyId = shopifyIdOf(row.Id__c);
+            orderNumber = row.Order_Number__c == null ? null : String.valueOf(row.Order_Number__c.longValue());
             financialStatus = row.Financial_Status__c;
             cancelled = row.Cancelled__c;
             updatedAt = updatedAtOf(row.Additional_Properties__c);

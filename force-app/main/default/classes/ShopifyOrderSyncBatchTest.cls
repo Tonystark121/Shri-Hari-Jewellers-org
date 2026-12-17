@@ -77,6 +77,7 @@ private class ShopifyOrderSyncBatchTest {
             Processing_Status__c = 'New',
             Id__c = shopifyOrderId,
             Name__c = '#10' + counter,
+            Order_Number__c = Decimal.valueOf('10' + counter),
             Financial_Status__c = financialStatus,
             Cancelled__c = false,
             Created_At__c = Datetime.newInstanceGmt(2026, 11, 1, 5, 0, 0),
@@ -136,7 +137,7 @@ private class ShopifyOrderSyncBatchTest {
         Id orderId = result(rowId).Order__c;
         return [
             SELECT Id, AccountId, BillToContactId, Status, Channel__c, Payment_Status__c, Fulfillment_Status__c,
-                   OrderReferenceNumber, Confirmation_Number__c, EffectiveDate, Purchase_Date__c,
+                   OrderReferenceNumber, Bill_Number__c, Confirmation_Number__c, EffectiveDate, Purchase_Date__c,
                    Shopify_Order_Id__c, Shopify_Updated_At__c, Bill_Amount__c, Net_Amount__c, Subtotal_Price__c,
                    Tax_Price__c, Shipping_Price__c, Total_Discounts__c, Discount_Codes__c, Payment_Gateway__c,
                    Line_Items_Subtotal_Price__c, Total_Duties__c,
@@ -190,6 +191,7 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual('paid', saved.Payment_Status__c);
         Assert.areEqual('6001', saved.Shopify_Order_Id__c);
         Assert.areEqual('#101', saved.OrderReferenceNumber, 'The order name');
+        Assert.areEqual('101', saved.Bill_Number__c, 'The order number');
         Assert.areEqual('CONF-1', saved.Confirmation_Number__c);
         Assert.areEqual(Datetime.newInstanceGmt(2026, 11, 1, 5, 0, 0), saved.Purchase_Date__c, 'created_at');
         Assert.areEqual(saved.Purchase_Date__c.date(), saved.EffectiveDate, 'Order Start Date is the purchase day');
@@ -1431,6 +1433,33 @@ private class ShopifyOrderSyncBatchTest {
         Test.stopTest();
 
         Assert.areEqual(0, syncJobs(), 'Nothing waiting, nothing started');
+    }
+
+    @IsTest
+    static void aBillNumberAStoreBillAlreadyHasIsLeftOut() {
+        makeCustomer();
+        product('45001', 'OSB-SKU-1', 5000);
+        insert as system new Order(
+            AccountId = customer.Id, EffectiveDate = Date.today(), Status = 'Draft', Bill_Number__c = '101'
+        );
+        List<Map<String, Object>> lines = new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 500000) };
+        Staging_Order__c clash = stage('6911', 'pending', 500000, lines, '2026-11-18T05:00:00Z');
+        Staging_Order__c noNumber = stage('6912', 'pending', 500000, new List<Map<String, Object>>{
+            line('9002', '45001', 'OSB-SKU-1', 1, 500000)
+        }, '2026-11-18T05:00:00Z');
+        noNumber.Order_Number__c = null;
+        send(clash);
+        send(noNumber);
+
+        Test.startTest();
+        process();
+        Test.stopTest();
+
+        Assert.areEqual('Processed', result(clash.Id).Processing_Status__c, 'Error: ' + result(clash.Id).Processing_Error__c);
+        Assert.isNull(orderOf(clash.Id).Bill_Number__c, 'Held by the store bill');
+        Assert.areEqual('#101', orderOf(clash.Id).OrderReferenceNumber);
+        Assert.areEqual('Processed', result(noNumber.Id).Processing_Status__c, 'Error: ' + result(noNumber.Id).Processing_Error__c);
+        Assert.isNull(orderOf(noNumber.Id).Bill_Number__c);
     }
 
     /**
