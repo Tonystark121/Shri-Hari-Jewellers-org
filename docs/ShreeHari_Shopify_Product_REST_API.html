@@ -270,7 +270,7 @@
 
 <div class="runner">
   <div><b>Shree Hari Jewellers &times; Salesforce</b> <span class="r">&mdash; Shopify Product REST API</span></div>
-  <div class="r">Draft v1.1 &nbsp;|&nbsp; Nov 2026 &nbsp;|&nbsp; UAT</div>
+  <div class="r">Draft v1.1 &nbsp;|&nbsp; Nov 2026 &nbsp;|&nbsp; Production</div>
 </div>
 
 <div class="wrap">
@@ -284,7 +284,7 @@
     <div class="chip"><span>Protocol</span>REST / JSON</div>
     <div class="chip"><span>Auth</span>Same as Lead API &middot; OAuth 2.0</div>
     <div class="chip"><span>Payload</span>Shopify <code>product</code> object</div>
-    <div class="chip gold"><span>Environment</span>UAT Sandbox</div>
+    <div class="chip gold"><span>Environment</span>Production</div>
   </div>
 
   <!-- ============ OVERVIEW ============ -->
@@ -317,19 +317,19 @@
       <table>
         <thead><tr><th>Item</th><th>Value</th></tr></thead>
         <tbody>
-          <tr><td class="fld">Org</td><td>Shree Hari Jewellers &mdash; UAT Sandbox</td></tr>
-          <tr><td class="fld">Instance URL</td><td class="api">https://agility-efficiency-7306--uat.sandbox.my.salesforce.com</td></tr>
+          <tr><td class="fld">Org</td><td>Shree Hari Jewellers &mdash; Production</td></tr>
+          <tr><td class="fld">Instance URL</td><td class="api">https://agility-efficiency-7306.my.salesforce.com</td></tr>
           <tr><td class="fld">Base path</td><td class="api">/services/apexrest/shreehari/v1</td></tr>
           <tr><td class="fld">Product endpoint</td><td class="api">POST /services/apexrest/shreehari/v1/products</td></tr>
           <tr><td class="fld">Token endpoint</td><td class="api">POST /services/oauth2/token</td></tr>
           <tr><td class="fld">External Client App</td><td>Shree Hari Website API <span style="color:var(--ink-faint)">(API name <code>Shree_Hari_Website_API</code>)</span> &mdash; the same app as the Lead API</td></tr>
-          <tr><td class="fld">Runs as</td><td class="api">indiateam+shreehari@halsaglobal.io.integration</td></tr>
+          <tr><td class="fld">Runs as</td><td class="api">indiateam+shreehari12@halsaglobal.io</td></tr>
         </tbody>
       </table>
     </div>
 
     <div class="note warn">
-      <p><span class="lbl">Production cut-over:</span> only the instance URL changes. The path, property names and payload stay identical.</p>
+      <p><span class="lbl">Production:</span> this document carries the Production instance URL and credentials. The path, property names and payload are the same as in UAT.</p>
     </div>
   </section>
 
@@ -342,12 +342,12 @@
 
     <div class="codeblock">
       <div class="bar">Token request</div>
-<pre><span class="k">POST</span> https://agility-efficiency-7306--uat.sandbox.my.salesforce.com/services/oauth2/token
+<pre><span class="k">POST</span> https://agility-efficiency-7306.my.salesforce.com/services/oauth2/token
 <span class="k">Content-Type:</span> application/x-www-form-urlencoded
 
 grant_type=client_credentials
-&amp;client_id=<span class="s">{3MVG9Nm09gOGRa5Cfj84CC2IPJsONJWs_OXZeRMB6R.QIgxO_gfI7oo1J8tW3Bik7E3iqI.lSYN5yBsAE0jCJ}</span>
-&amp;client_secret=<span class="s">{FFFF54A591E99C14256954FA717ADA3025C72E3CD2D263426F711C011BC5B603}</span></pre>
+&amp;client_id=<span class="s">{3MVG9.Houp75EVdbGTTWGDoNseI7OElgjAqrAksQ9WAGzheZ6Fbx_H6Zq8KDgFY1tAFFjlrkg0.rINczwNzI_}</span>
+&amp;client_secret=<span class="s">{FEE270D1A2B834D9494EFA418762B8298485F8B7868413962D283AE91D9D7538}</span></pre>
     </div>
 
     <p>Use the <code>access_token</code> from the response in the header <code>Authorization: Bearer {{access_token}}</code>. The IP restrictions described in the Lead API document apply here too: calls must come from an allowlisted IP address.</p>
@@ -1081,7 +1081,7 @@ grant_type=client_credentials
     <hr class="sect-rule">
     <p>Import <code>ShreeHari_Product_API.postman_collection.json</code>. It holds the token call, the sample requests, a call with several products, a call where one product is rejected, and a call over the limit of 100. Every request body is a JSON array.</p>
     <ol class="steps">
-      <li>Open the collection&rsquo;s <em>Variables</em> tab and fill in <code>client_id</code> and <code>client_secret</code> &mdash; the same Consumer Key and Secret as for the Lead API. <code>instance_url</code> is already set to UAT.</li>
+      <li>Open the collection&rsquo;s <em>Variables</em> tab and fill in <code>client_id</code> and <code>client_secret</code> &mdash; the same Consumer Key and Secret as for the Lead API. <code>instance_url</code> is already set to Production.</li>
       <li>Send <strong>1. Get Access Token</strong>. It saves <code>access_token</code> into the collection automatically.</li>
       <li>Send <strong>2. Send Product &mdash; suggested form</strong>. A <span class="code-200">201</span> with a <code>stagingProductNumber</code> in <code>results</code> means the product is in Salesforce.</li>
       <li>Try the other requests. <strong>5. Error &mdash; missing id</strong> should come back <span class="code-4xx">400</span> with <code>MISSING_REQUIRED_FIELD</code> in <code>results</code> and nothing stored. <strong>Send several products, one rejected</strong> should come back <span class="code-4xx">207</span>.</li>

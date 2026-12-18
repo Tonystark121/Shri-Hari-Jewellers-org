@@ -1365,6 +1365,11 @@ private class ShopifyOrderSyncBatchTest {
 
     // =====================================================================
     // Real time: StagingOrderTrigger starts a run
+    //
+    // These tests call startForSavedRecords with what StagingOrderTrigger
+    // passes it, so they give the same result whether the trigger's call is
+    // switched on or commented out in the org. Records are saved before the
+    // switch below is turned on, so the trigger starts nothing itself.
     // =====================================================================
 
     private static Integer syncJobs() {
@@ -1376,11 +1381,13 @@ private class ShopifyOrderSyncBatchTest {
     static void aShopifyOrderIsProcessedAsSoonAsItArrives() {
         makeCustomer();
         product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c row = send(stage('6101', 'paid', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 100000) }, '2026-11-18T05:29:52Z'));
         ShopifyOrderSyncBatch.startInTests = true;
 
         Test.startTest();
-        Staging_Order__c row = send(stage('6101', 'paid', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 100000) }, '2026-11-18T05:29:52Z'));
+        // As the trigger does after insert
+        ShopifyOrderSyncBatch.startForSavedRecords(new List<Staging_Order__c>{ row }, null);
         Test.stopTest();
 
         Staging_Order__c done = result(row.Id);
@@ -1392,12 +1399,13 @@ private class ShopifyOrderSyncBatchTest {
     /** A shopping session of the ShreeHari agent has no Shopify order yet: nothing starts, the record waits. */
     @IsTest
     static void aRecordWithoutAShopifyOrderIdStartsNothing() {
+        Staging_Order__c session = send(stage(null, 'pending', 100000,
+            new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 100000) }, null));
         ShopifyOrderSyncBatch.startInTests = true;
-        Staging_Order__c session = stage(null, 'pending', 100000,
-            new List<Map<String, Object>>{ line('9001', '45001', 'OSB-SKU-1', 1, 100000) }, null);
 
         Test.startTest();
-        send(session);
+        // As the trigger does after insert
+        ShopifyOrderSyncBatch.startForSavedRecords(new List<Staging_Order__c>{ session }, null);
         Test.stopTest();
 
         Assert.areEqual(0, syncJobs(), 'No run for a record without a Shopify order id');
@@ -1414,10 +1422,16 @@ private class ShopifyOrderSyncBatchTest {
         Assert.areEqual('Failed', result(row.Id).Processing_Status__c, 'The product is not loaded yet');
 
         product('45001', 'OSB-SKU-1', 999);
+        Staging_Order__c failed = [SELECT Id, Id__c, Processing_Status__c FROM Staging_Order__c WHERE Id = :row.Id WITH SYSTEM_MODE];
+        Staging_Order__c setBack = new Staging_Order__c(Id = row.Id, Id__c = failed.Id__c, Processing_Status__c = 'New');
+        update as system setBack;
         ShopifyOrderSyncBatch.startInTests = true;
 
         Test.startTest();
-        update as system new Staging_Order__c(Id = row.Id, Processing_Status__c = 'New');
+        // As the trigger does after update
+        ShopifyOrderSyncBatch.startForSavedRecords(
+            new List<Staging_Order__c>{ setBack }, new Map<Id, Staging_Order__c>{ row.Id => failed }
+        );
         Test.stopTest();
 
         Staging_Order__c done = result(row.Id);

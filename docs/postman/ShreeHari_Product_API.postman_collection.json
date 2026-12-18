@@ -1,13 +1,13 @@
 {
 	"info": {
-		"name": "Shree Hari — Shopify Product API (UAT)",
+		"name": "Shree Hari — Shopify Product API (Production)",
 		"description": "Token + Send Product calls for the Shree Hari Website API External Client App (the same app and credentials as the Lead API). Fill client_id and client_secret in the collection variables, run '1. Get Access Token' first (it stores access_token), then any of the product requests. Endpoint: POST {{instance_url}}/services/apexrest/shreehari/v1/products. The body is always a JSON array of products, [ {...}, {...} ], with 1 to 100 products per call; one product is sent as an array with one entry. The answer lists one result per product: 201 when all are stored, 207 when some are rejected, 400 when none is stored.",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"variable": [
 		{
 			"key": "instance_url",
-			"value": "https://agility-efficiency-7306--uat.sandbox.my.salesforce.com"
+			"value": "https://agility-efficiency-7306.my.salesforce.com"
 		},
 		{
 			"key": "client_id",

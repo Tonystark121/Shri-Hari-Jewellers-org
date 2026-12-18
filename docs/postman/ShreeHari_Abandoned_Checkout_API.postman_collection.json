@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Shree Hari — Abandoned Checkout and Cart API (UAT)",
+    "name": "Shree Hari — Abandoned Checkout and Cart API (Production)",
     "description": "Token + abandoned checkout/cart calls for the Shree Hari Website API External Client App. Fill client_id and client_secret in the collection variables, run '1. Get Access Token' first, then any request. Endpoint: POST {{instance_url}}/services/apexrest/shreehari/v1/abandoned-checkouts.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -213,7 +213,7 @@
   "variable": [
     {
       "key": "instance_url",
-      "value": "https://agility-efficiency-7306--uat.sandbox.my.salesforce.com"
+      "value": "https://agility-efficiency-7306.my.salesforce.com"
     },
     {
       "key": "client_id",
